@@ -21,8 +21,10 @@ import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.location.LocationManager;
 import android.os.Build;
@@ -112,6 +114,8 @@ public class BluetoothLowEnergyPlugin extends Plugin {
 
     private static final UUID CLIENT_CHARACTERISTIC_CONFIG = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
+    private BroadcastReceiver bluetoothStateReceiver;
+
     @Override
     public void load() {
         bluetoothManager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
@@ -119,6 +123,34 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             bluetoothAdapter = bluetoothManager.getAdapter();
         }
         scanHandler = new Handler(Looper.getMainLooper());
+        bluetoothStateReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction())) {
+                    return;
+                }
+                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR);
+                if (state == BluetoothAdapter.STATE_OFF) {
+                    adapterStateChanged(false);
+                } else if (state == BluetoothAdapter.STATE_ON) {
+                    adapterStateChanged(true);
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        getContext().registerReceiver(bluetoothStateReceiver, filter);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (bluetoothStateReceiver != null) {
+            try {
+                getContext().unregisterReceiver(bluetoothStateReceiver);
+            } catch (IllegalArgumentException e) {
+                // Receiver was not registered
+            }
+            bluetoothStateReceiver = null;
+        }
     }
 
     @PluginMethod
@@ -1456,6 +1488,39 @@ public class BluetoothLowEnergyPlugin extends Plugin {
                 // Ignore
             }
         }
+    }
+
+    private void adapterStateChanged(boolean enabled) {
+        if (!enabled) {
+            if (gattServer != null) {
+                try {
+                    gattServer.close();
+                } catch (SecurityException e) {
+                    // Ignore
+                }
+                gattServer = null;
+            }
+            localGattServices.clear();
+            localGattCharacteristics.clear();
+            advertiseCallback = null;
+
+            for (String deviceId : new ArrayList<>(connectedCentrals.keySet())) {
+                JSObject event = new JSObject();
+                event.put("deviceId", deviceId);
+                notifyListeners("centralDisconnected", event);
+            }
+            connectedCentrals.clear();
+        } else if (bluetoothAdapter != null) {
+            if ("central".equals(mode) && bluetoothLeScanner == null) {
+                bluetoothLeScanner = bluetoothAdapter.getBluetoothLeScanner();
+            } else if ("peripheral".equals(mode) && bluetoothLeAdvertiser == null) {
+                bluetoothLeAdvertiser = bluetoothAdapter.getBluetoothLeAdvertiser();
+            }
+        }
+
+        JSObject event = new JSObject();
+        event.put("enabled", enabled);
+        notifyListeners("adapterStateChanged", event);
     }
 
     private int parseCharacteristicProperties(JSObject propertiesObj) {

@@ -188,6 +188,7 @@ Current native limitation: `requestDevice()` resolves the first matching scanned
 * [`addListener('characteristicChanged', ...)`](#addlistenercharacteristicchanged-)
 * [`addListener('centralConnected', ...)`](#addlistenercentralconnected-)
 * [`addListener('centralDisconnected', ...)`](#addlistenercentraldisconnected-)
+* [`addListener('adapterStateChanged', ...)`](#addlisteneradapterstatechanged-)
 * [`addListener('gattCharacteristicReadRequest', ...)`](#addlistenergattcharacteristicreadrequest-)
 * [`addListener('gattCharacteristicWriteRequest', ...)`](#addlistenergattcharacteristicwriterequest-)
 * [`removeAllListeners()`](#removealllisteners)
@@ -923,6 +924,26 @@ Add a listener for central disconnected events (peripheral mode).
 --------------------
 
 
+### addListener('adapterStateChanged', ...)
+
+```typescript
+addListener(eventName: 'adapterStateChanged', listenerFunc: (event: AdapterStateChangedEvent) => void) => Promise<PluginListenerHandle>
+```
+
+Add a listener for Bluetooth adapter power state changes.
+
+| Param              | Type                                                                                              | Description             |
+| ------------------ | ------------------------------------------------------------------------------------------------- | ----------------------- |
+| **`eventName`**    | <code>'adapterStateChanged'</code>                                                                | - The event name        |
+| **`listenerFunc`** | <code>(event: <a href="#adapterstatechangedevent">AdapterStateChangedEvent</a>) =&gt; void</code> | - The listener function |
+
+**Returns:** <code>Promise&lt;<a href="#pluginlistenerhandle">PluginListenerHandle</a>&gt;</code>
+
+**Since:** 8.3.0
+
+--------------------
+
+
 ### addListener('gattCharacteristicReadRequest', ...)
 
 ```typescript
@@ -1472,6 +1493,15 @@ Event emitted when a central disconnects from the local GATT server.
 | Prop           | Type                | Description            | Since |
 | -------------- | ------------------- | ---------------------- | ----- |
 | **`deviceId`** | <code>string</code> | The central device ID. | 8.2.0 |
+
+
+#### AdapterStateChangedEvent
+
+Event emitted when the Bluetooth adapter is turned on or off.
+
+| Prop          | Type                 | Description                                        | Since |
+| ------------- | -------------------- | -------------------------------------------------- | ----- |
+| **`enabled`** | <code>boolean</code> | Whether Bluetooth is enabled (adapter powered on). | 8.3.0 |
 
 
 #### GattCharacteristicReadRequestEvent

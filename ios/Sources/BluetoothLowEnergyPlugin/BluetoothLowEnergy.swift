@@ -28,6 +28,7 @@ public class BluetoothLowEnergy: NSObject {
     private var scanTimer: Timer?
     private var allowDuplicates = false
     private var mode: String = "central"
+    private var adapterStateEmitter = AdapterStateEmitter()
 
     init(plugin: BluetoothLowEnergyPlugin) {
         self.plugin = plugin
@@ -561,13 +562,19 @@ public class BluetoothLowEnergy: NSObject {
         guard let data = data else { return [] }
         return data.map { Int($0) }
     }
+
+    private func emitAdapterStateIfNeeded(enabled: Bool) {
+        if adapterStateEmitter.shouldEmit(enabled: enabled) {
+            plugin?.emitAdapterStateChanged(enabled: enabled)
+        }
+    }
 }
 
 // MARK: - CBCentralManagerDelegate
 
 extension BluetoothLowEnergy: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        // State updated
+        emitAdapterStateIfNeeded(enabled: central.state == .poweredOn)
     }
 
     public func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
@@ -636,7 +643,15 @@ extension BluetoothLowEnergy: CBCentralManagerDelegate {
 
 extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
-        // State updated
+        if peripheral.state != .poweredOn {
+            localGattServices.removeAll()
+            localGattCharacteristics.removeAll()
+            for deviceId in Array(connectedCentrals.keys) {
+                plugin?.emitCentralDisconnected(deviceId: deviceId)
+            }
+            connectedCentrals.removeAll()
+        }
+        emitAdapterStateIfNeeded(enabled: peripheral.state == .poweredOn)
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {

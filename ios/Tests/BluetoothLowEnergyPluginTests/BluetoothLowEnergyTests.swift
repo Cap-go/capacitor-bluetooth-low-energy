@@ -3,9 +3,20 @@ import XCTest
 
 class BluetoothLowEnergyTests: XCTestCase {
 
-    func testPluginInit() throws {
-        // Basic test to verify the plugin can be instantiated
-        XCTAssertTrue(true)
+    func testAdapterStateEmitterDedupesSameValue() throws {
+        var emitter = AdapterStateEmitter()
+        XCTAssertTrue(emitter.shouldEmit(enabled: false))
+        XCTAssertFalse(emitter.shouldEmit(enabled: false))
+        XCTAssertTrue(emitter.shouldEmit(enabled: true))
+        XCTAssertFalse(emitter.shouldEmit(enabled: true))
+    }
+
+    func testAdapterStateEmitterResetAllowsRepeat() throws {
+        var emitter = AdapterStateEmitter()
+        XCTAssertTrue(emitter.shouldEmit(enabled: true))
+        XCTAssertFalse(emitter.shouldEmit(enabled: true))
+        emitter.reset()
+        XCTAssertTrue(emitter.shouldEmit(enabled: true))
     }
 
 }
