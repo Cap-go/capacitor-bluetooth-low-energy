@@ -115,6 +115,7 @@ public class BluetoothLowEnergyPlugin extends Plugin {
     private static final UUID CLIENT_CHARACTERISTIC_CONFIG = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private BroadcastReceiver bluetoothStateReceiver;
+    private final Object peripheralStateLock = new Object();
 
     @Override
     public void load() {
@@ -1031,17 +1032,18 @@ public class BluetoothLowEnergyPlugin extends Plugin {
         }
 
         try {
-            ensureGattServer();
-            if (gattServer == null) {
-                call.reject("Failed to open GATT server");
-                return;
-            }
+            synchronized (peripheralStateLock) {
+                ensureGattServer();
+                if (gattServer == null) {
+                    call.reject("Failed to open GATT server");
+                    return;
+                }
 
-            String normalizedServiceUuid = normalizeUuid(serviceUuid);
-            if (localGattServices.containsKey(normalizedServiceUuid)) {
-                call.reject("Service already exists");
-                return;
-            }
+                String normalizedServiceUuid = normalizeUuid(serviceUuid);
+                if (localGattServices.containsKey(normalizedServiceUuid)) {
+                    call.reject("Service already exists");
+                    return;
+                }
 
             BluetoothGattService service = new BluetoothGattService(
                 UUID.fromString(normalizedServiceUuid),
@@ -1116,8 +1118,9 @@ public class BluetoothLowEnergyPlugin extends Plugin {
                 return;
             }
 
-            localGattServices.put(normalizedServiceUuid, service);
-            call.resolve();
+                localGattServices.put(normalizedServiceUuid, service);
+                call.resolve();
+            }
         } catch (Exception e) {
             call.reject("Failed to add GATT service: " + e.getMessage());
         }
@@ -1491,31 +1494,35 @@ public class BluetoothLowEnergyPlugin extends Plugin {
     }
 
     private void adapterStateChanged(boolean enabled) {
-        if (!enabled) {
-            if (gattServer != null) {
-                try {
-                    gattServer.close();
-                } catch (SecurityException e) {
-                    // Ignore
+        List<String> disconnectedCentralIds = new ArrayList<>();
+        synchronized (peripheralStateLock) {
+            if (!enabled) {
+                if (gattServer != null) {
+                    try {
+                        gattServer.close();
+                    } catch (SecurityException e) {
+                        // Ignore
+                    }
+                    gattServer = null;
                 }
-                gattServer = null;
+                localGattServices.clear();
+                localGattCharacteristics.clear();
+                advertiseCallback = null;
+                disconnectedCentralIds.addAll(connectedCentrals.keySet());
+                connectedCentrals.clear();
+            } else if (bluetoothAdapter != null) {
+                if ("central".equals(mode) && bluetoothLeScanner == null) {
+                    bluetoothLeScanner = bluetoothAdapter.getBluetoothLeScanner();
+                } else if ("peripheral".equals(mode) && bluetoothLeAdvertiser == null) {
+                    bluetoothLeAdvertiser = bluetoothAdapter.getBluetoothLeAdvertiser();
+                }
             }
-            localGattServices.clear();
-            localGattCharacteristics.clear();
-            advertiseCallback = null;
+        }
 
-            for (String deviceId : new ArrayList<>(connectedCentrals.keySet())) {
-                JSObject event = new JSObject();
-                event.put("deviceId", deviceId);
-                notifyListeners("centralDisconnected", event);
-            }
-            connectedCentrals.clear();
-        } else if (bluetoothAdapter != null) {
-            if ("central".equals(mode) && bluetoothLeScanner == null) {
-                bluetoothLeScanner = bluetoothAdapter.getBluetoothLeScanner();
-            } else if ("peripheral".equals(mode) && bluetoothLeAdvertiser == null) {
-                bluetoothLeAdvertiser = bluetoothAdapter.getBluetoothLeAdvertiser();
-            }
+        for (String deviceId : disconnectedCentralIds) {
+            JSObject centralEvent = new JSObject();
+            centralEvent.put("deviceId", deviceId);
+            notifyListeners("centralDisconnected", centralEvent);
         }
 
         JSObject event = new JSObject();

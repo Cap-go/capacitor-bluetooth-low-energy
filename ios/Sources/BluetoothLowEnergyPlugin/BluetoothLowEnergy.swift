@@ -574,6 +574,9 @@ public class BluetoothLowEnergy: NSObject {
 
 extension BluetoothLowEnergy: CBCentralManagerDelegate {
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard mode != "peripheral" else {
+            return
+        }
         emitAdapterStateIfNeeded(enabled: central.state == .poweredOn)
     }
 
