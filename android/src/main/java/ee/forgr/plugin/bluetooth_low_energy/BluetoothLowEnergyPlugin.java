@@ -1164,20 +1164,22 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             return;
         }
 
-        if (gattServer == null) {
-            call.reject("GATT server is not initialized");
-            return;
-        }
-
         String normalizedServiceUuid = normalizeUuid(serviceUuid);
-        BluetoothGattService service = localGattServices.remove(normalizedServiceUuid);
-        if (service == null) {
-            call.reject("Service not found");
-            return;
-        }
+        synchronized (peripheralStateLock) {
+            if (gattServer == null) {
+                call.reject("GATT server is not initialized");
+                return;
+            }
 
-        localGattCharacteristics.entrySet().removeIf(entry -> entry.getKey().startsWith(normalizedServiceUuid + "/"));
-        gattServer.removeService(service);
+            BluetoothGattService service = localGattServices.remove(normalizedServiceUuid);
+            if (service == null) {
+                call.reject("Service not found");
+                return;
+            }
+
+            localGattCharacteristics.entrySet().removeIf(entry -> entry.getKey().startsWith(normalizedServiceUuid + "/"));
+            gattServer.removeService(service);
+        }
         call.resolve();
     }
 
@@ -1192,16 +1194,17 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             return;
         }
 
-        BluetoothGattCharacteristic characteristic = localGattCharacteristics.get(
-            normalizeUuid(serviceUuid) + "/" + normalizeUuid(characteristicUuid)
-        );
-        if (characteristic == null) {
-            call.reject("Characteristic not found");
-            return;
-        }
-
         try {
-            characteristic.setValue(jsArrayToBytes(valueArray));
+            synchronized (peripheralStateLock) {
+                BluetoothGattCharacteristic characteristic = localGattCharacteristics.get(
+                    normalizeUuid(serviceUuid) + "/" + normalizeUuid(characteristicUuid)
+                );
+                if (characteristic == null) {
+                    call.reject("Characteristic not found");
+                    return;
+                }
+                characteristic.setValue(jsArrayToBytes(valueArray));
+            }
             call.resolve();
         } catch (Exception e) {
             call.reject("Failed to set characteristic value: " + e.getMessage());
@@ -1220,32 +1223,34 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             return;
         }
 
-        if (gattServer == null) {
-            call.reject("GATT server is not initialized");
-            return;
-        }
-
-        BluetoothGattCharacteristic characteristic = localGattCharacteristics.get(
-            normalizeUuid(serviceUuid) + "/" + normalizeUuid(characteristicUuid)
-        );
-        if (characteristic == null) {
-            call.reject("Characteristic not found");
-            return;
-        }
-
         try {
-            characteristic.setValue(jsArrayToBytes(valueArray));
-            boolean indicate = (characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0;
-            if (deviceId != null) {
-                BluetoothDevice device = connectedCentrals.get(deviceId);
-                if (device == null) {
-                    call.reject("Central not connected");
+            synchronized (peripheralStateLock) {
+                if (gattServer == null) {
+                    call.reject("GATT server is not initialized");
                     return;
                 }
-                gattServer.notifyCharacteristicChanged(device, characteristic, indicate);
-            } else {
-                for (BluetoothDevice device : connectedCentrals.values()) {
+
+                BluetoothGattCharacteristic characteristic = localGattCharacteristics.get(
+                    normalizeUuid(serviceUuid) + "/" + normalizeUuid(characteristicUuid)
+                );
+                if (characteristic == null) {
+                    call.reject("Characteristic not found");
+                    return;
+                }
+
+                characteristic.setValue(jsArrayToBytes(valueArray));
+                boolean indicate = (characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0;
+                if (deviceId != null) {
+                    BluetoothDevice device = connectedCentrals.get(deviceId);
+                    if (device == null) {
+                        call.reject("Central not connected");
+                        return;
+                    }
                     gattServer.notifyCharacteristicChanged(device, characteristic, indicate);
+                } else {
+                    for (BluetoothDevice device : connectedCentrals.values()) {
+                        gattServer.notifyCharacteristicChanged(device, characteristic, indicate);
+                    }
                 }
             }
             call.resolve();
@@ -1514,13 +1519,15 @@ public class BluetoothLowEnergyPlugin extends Plugin {
 
 
     private void ensureGattServer() {
-        if (gattServer == null && bluetoothManager != null) {
-            try {
-                gattServer = bluetoothManager.openGattServer(getContext(), gattServerCallback);
-            } catch (SecurityException e) {
-                // Ignore
-            } catch (IllegalStateException e) {
-                // Ignore when adapter is off
+        synchronized (peripheralStateLock) {
+            if (gattServer == null && bluetoothManager != null) {
+                try {
+                    gattServer = bluetoothManager.openGattServer(getContext(), gattServerCallback);
+                } catch (SecurityException e) {
+                    // Ignore
+                } catch (IllegalStateException e) {
+                    // Ignore when adapter is off
+                }
             }
         }
     }
@@ -1609,9 +1616,11 @@ public class BluetoothLowEnergyPlugin extends Plugin {
     }
 
     private String characteristicKey(BluetoothGattCharacteristic characteristic) {
-        for (Map.Entry<String, BluetoothGattCharacteristic> entry : localGattCharacteristics.entrySet()) {
-            if (entry.getValue().equals(characteristic)) {
-                return entry.getKey();
+        synchronized (peripheralStateLock) {
+            for (Map.Entry<String, BluetoothGattCharacteristic> entry : localGattCharacteristics.entrySet()) {
+                if (entry.getValue().equals(characteristic)) {
+                    return entry.getKey();
+                }
             }
         }
         return null;
@@ -1621,22 +1630,39 @@ public class BluetoothLowEnergyPlugin extends Plugin {
         @Override
         public void onConnectionStateChange(BluetoothDevice device, int status, int newState) {
             String deviceId = device.getAddress();
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                connectedCentrals.put(deviceId, device);
+            String listenerEvent = null;
+            synchronized (peripheralStateLock) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    connectedCentrals.put(deviceId, device);
+                    listenerEvent = "centralConnected";
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    connectedCentrals.remove(deviceId);
+                    listenerEvent = "centralDisconnected";
+                }
+            }
+            if (listenerEvent != null) {
                 JSObject event = new JSObject();
                 event.put("deviceId", deviceId);
-                notifyListeners("centralConnected", event);
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                connectedCentrals.remove(deviceId);
-                JSObject event = new JSObject();
-                event.put("deviceId", deviceId);
-                notifyListeners("centralDisconnected", event);
+                notifyListeners(listenerEvent, event);
             }
         }
 
         @Override
         public void onCharacteristicReadRequest(BluetoothDevice device, int requestId, int offset, BluetoothGattCharacteristic characteristic) {
-            String key = characteristicKey(characteristic);
+            String key;
+            byte[] value;
+            BluetoothGattServer server;
+            synchronized (peripheralStateLock) {
+                key = characteristicKey(characteristic);
+                server = gattServer;
+                value = characteristic.getValue();
+                if (value == null) {
+                    value = new byte[0];
+                }
+                if (server != null) {
+                    server.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
+                }
+            }
             if (key != null) {
                 String[] parts = key.split("/", 2);
                 JSObject event = new JSObject();
@@ -1644,14 +1670,6 @@ public class BluetoothLowEnergyPlugin extends Plugin {
                 event.put("service", parts[0]);
                 event.put("characteristic", parts[1]);
                 notifyListeners("gattCharacteristicReadRequest", event);
-            }
-
-            if (gattServer != null) {
-                byte[] value = characteristic.getValue();
-                if (value == null) {
-                    value = new byte[0];
-                }
-                gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
             }
         }
 
@@ -1666,7 +1684,13 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             byte[] value
         ) {
             characteristic.setValue(value);
-            String key = characteristicKey(characteristic);
+            String key;
+            synchronized (peripheralStateLock) {
+                key = characteristicKey(characteristic);
+                if (responseNeeded && gattServer != null) {
+                    gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
+                }
+            }
             if (key != null) {
                 String[] parts = key.split("/", 2);
                 JSObject event = new JSObject();
@@ -1675,10 +1699,6 @@ public class BluetoothLowEnergyPlugin extends Plugin {
                 event.put("characteristic", parts[1]);
                 event.put("value", bytesToJsArray(value));
                 notifyListeners("gattCharacteristicWriteRequest", event);
-            }
-
-            if (responseNeeded && gattServer != null) {
-                gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
             }
         }
 
@@ -1693,8 +1713,10 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             byte[] value
         ) {
             descriptor.setValue(value);
-            if (responseNeeded && gattServer != null) {
-                gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
+            synchronized (peripheralStateLock) {
+                if (responseNeeded && gattServer != null) {
+                    gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value);
+                }
             }
         }
     };
