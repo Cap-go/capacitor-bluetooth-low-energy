@@ -1499,8 +1499,8 @@ Event emitted when a central disconnects from the local GATT server.
 
 Event emitted when the Bluetooth adapter is turned on or off.
 
-| Prop          | Type                 | Description                                        | Since |
-| ------------- | -------------------- | -------------------------------------------------- | ----- |
+| Prop          | Type                 | Description                                        | Since  |
+| ------------- | -------------------- | -------------------------------------------------- | ------ |
 | **`enabled`** | <code>boolean</code> | Whether Bluetooth is enabled (adapter powered on). | 8.2.11 |
 
 
