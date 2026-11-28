@@ -308,6 +308,9 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             call.resolve();
         } catch (SecurityException e) {
             call.reject("Permission denied: " + e.getMessage());
+        } catch (IllegalStateException e) {
+            scanCallback = null;
+            call.reject("Bluetooth is off: " + e.getMessage());
         }
     }
 
@@ -377,10 +380,11 @@ public class BluetoothLowEnergyPlugin extends Plugin {
         if (bluetoothLeScanner != null && scanCallback != null && isScanning) {
             try {
                 bluetoothLeScanner.stopScan(scanCallback);
-            } catch (SecurityException e) {
-                // Ignore
+            } catch (SecurityException | IllegalStateException e) {
+                // Ignore when adapter is off or permission denied
             }
             isScanning = false;
+            scanCallback = null;
         }
     }
 
@@ -962,6 +966,9 @@ public class BluetoothLowEnergyPlugin extends Plugin {
         } catch (SecurityException e) {
             restoreBluetoothAdapterNameIfNeeded();
             call.reject("Permission denied: " + e.getMessage());
+        } catch (IllegalStateException e) {
+            restoreBluetoothAdapterNameIfNeeded();
+            call.reject("Bluetooth is off: " + e.getMessage());
         }
     }
 
@@ -970,9 +977,10 @@ public class BluetoothLowEnergyPlugin extends Plugin {
         if (bluetoothLeAdvertiser != null && advertiseCallback != null) {
             try {
                 bluetoothLeAdvertiser.stopAdvertising(advertiseCallback);
-            } catch (SecurityException e) {
-                // Ignore
+            } catch (SecurityException | IllegalStateException e) {
+                // Ignore when adapter is off or permission denied
             }
+            advertiseCallback = null;
         }
         restoreBluetoothAdapterNameIfNeeded();
         call.resolve();
