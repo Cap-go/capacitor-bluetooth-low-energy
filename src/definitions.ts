@@ -593,6 +593,19 @@ export interface BluetoothLowEnergyPlugin {
   ): Promise<PluginListenerHandle>;
 
   /**
+   * Add a listener for Bluetooth adapter power state changes.
+   *
+   * @param eventName - The event name
+   * @param listenerFunc - The listener function
+   * @returns Promise that resolves with a handle to remove the listener
+   * @since 8.3.0
+   */
+  addListener(
+    eventName: 'adapterStateChanged',
+    listenerFunc: (event: AdapterStateChangedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+
+  /**
    * Add a listener for GATT characteristic read requests (peripheral mode).
    *
    * @param eventName - The event name
@@ -1717,6 +1730,20 @@ export interface CentralDisconnectedEvent {
    * @since 8.2.0
    */
   deviceId: string;
+}
+
+/**
+ * Event emitted when the Bluetooth adapter is turned on or off.
+ *
+ * @since 8.3.0
+ */
+export interface AdapterStateChangedEvent {
+  /**
+   * Whether Bluetooth is enabled (adapter powered on).
+   *
+   * @since 8.3.0
+   */
+  enabled: boolean;
 }
 
 /**

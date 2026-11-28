@@ -524,6 +524,10 @@ public class BluetoothLowEnergyPlugin: CAPPlugin, CAPBridgedPlugin {
         notifyListeners("centralDisconnected", data: ["deviceId": deviceId])
     }
 
+    func emitAdapterStateChanged(enabled: Bool) {
+        notifyListeners("adapterStateChanged", data: ["enabled": enabled])
+    }
+
     func emitGattCharacteristicReadRequest(deviceId: String, service: String, characteristic: String) {
         notifyListeners("gattCharacteristicReadRequest", data: [
             "deviceId": deviceId,
