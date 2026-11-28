@@ -79,7 +79,7 @@ import java.util.UUID;
 )
 public class BluetoothLowEnergyPlugin extends Plugin {
 
-    private final String pluginVersion = "8.2.9";
+    private final String pluginVersion = "8.2.10";
     private BluetoothManager bluetoothManager;
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeScanner bluetoothLeScanner;
@@ -96,6 +96,7 @@ public class BluetoothLowEnergyPlugin extends Plugin {
     private ScanCallback scanCallback;
     private AdvertiseCallback advertiseCallback;
     private Handler scanHandler;
+    private Runnable scanTimeoutRunnable;
     private boolean isScanning = false;
     private String mode = "central";
 
@@ -332,15 +333,19 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             }
             isScanning = true;
 
+            cancelScanTimeout();
             if (timeout > 0) {
-                scanHandler.postDelayed(() -> {
-                    stopScanInternal();
-                }, (long) timeout);
+                scanTimeoutRunnable = this::stopScanInternal;
+                scanHandler.postDelayed(scanTimeoutRunnable, (long) timeout);
             }
 
             call.resolve();
         } catch (SecurityException e) {
+            cleanupScanStartFailure();
             call.reject("Permission denied: " + e.getMessage());
+        } catch (IllegalStateException e) {
+            cleanupScanStartFailure();
+            call.reject("Bluetooth is off: " + e.getMessage());
         }
     }
 
@@ -412,8 +417,25 @@ public class BluetoothLowEnergyPlugin extends Plugin {
                 bluetoothLeScanner.stopScan(scanCallback);
             } catch (SecurityException e) {
                 // Ignore
+            } catch (IllegalStateException e) {
+                // Ignore when adapter is off; nothing left to stop
             }
-            isScanning = false;
+        }
+        cancelScanTimeout();
+        isScanning = false;
+        scanCallback = null;
+    }
+
+    private void cleanupScanStartFailure() {
+        cancelScanTimeout();
+        scanCallback = null;
+        isScanning = false;
+    }
+
+    private void cancelScanTimeout() {
+        if (scanTimeoutRunnable != null) {
+            scanHandler.removeCallbacks(scanTimeoutRunnable);
+            scanTimeoutRunnable = null;
         }
     }
 
@@ -994,7 +1016,12 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             call.resolve();
         } catch (SecurityException e) {
             restoreBluetoothAdapterNameIfNeeded();
+            advertiseCallback = null;
             call.reject("Permission denied: " + e.getMessage());
+        } catch (IllegalStateException e) {
+            restoreBluetoothAdapterNameIfNeeded();
+            advertiseCallback = null;
+            call.reject("Bluetooth is off: " + e.getMessage());
         }
     }
 
@@ -1005,7 +1032,10 @@ public class BluetoothLowEnergyPlugin extends Plugin {
                 bluetoothLeAdvertiser.stopAdvertising(advertiseCallback);
             } catch (SecurityException e) {
                 // Ignore
+            } catch (IllegalStateException e) {
+                // Ignore when adapter is off
             }
+            advertiseCallback = null;
         }
         restoreBluetoothAdapterNameIfNeeded();
         call.resolve();
@@ -1489,6 +1519,8 @@ public class BluetoothLowEnergyPlugin extends Plugin {
                 gattServer = bluetoothManager.openGattServer(getContext(), gattServerCallback);
             } catch (SecurityException e) {
                 // Ignore
+            } catch (IllegalStateException e) {
+                // Ignore when adapter is off
             }
         }
     }
