@@ -939,7 +939,7 @@ Add a listener for Bluetooth adapter power state changes.
 
 **Returns:** <code>Promise&lt;<a href="#pluginlistenerhandle">PluginListenerHandle</a>&gt;</code>
 
-**Since:** 8.3.0
+**Since:** 8.2.11
 
 --------------------
 
@@ -1501,7 +1501,7 @@ Event emitted when the Bluetooth adapter is turned on or off.
 
 | Prop          | Type                 | Description                                        | Since |
 | ------------- | -------------------- | -------------------------------------------------- | ----- |
-| **`enabled`** | <code>boolean</code> | Whether Bluetooth is enabled (adapter powered on). | 8.3.0 |
+| **`enabled`** | <code>boolean</code> | Whether Bluetooth is enabled (adapter powered on). | 8.2.11 |
 
 
 #### GattCharacteristicReadRequestEvent

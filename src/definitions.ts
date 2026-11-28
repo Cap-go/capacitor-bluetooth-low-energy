@@ -598,7 +598,7 @@ export interface BluetoothLowEnergyPlugin {
    * @param eventName - The event name
    * @param listenerFunc - The listener function
    * @returns Promise that resolves with a handle to remove the listener
-   * @since 8.3.0
+   * @since 8.2.11
    */
   addListener(
     eventName: 'adapterStateChanged',
@@ -1735,13 +1735,13 @@ export interface CentralDisconnectedEvent {
 /**
  * Event emitted when the Bluetooth adapter is turned on or off.
  *
- * @since 8.3.0
+ * @since 8.2.11
  */
 export interface AdapterStateChangedEvent {
   /**
    * Whether Bluetooth is enabled (adapter powered on).
    *
-   * @since 8.3.0
+   * @since 8.2.11
    */
   enabled: boolean;
 }
