@@ -1,6 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { BluetoothLowEnergy } from '@capgo/capacitor-bluetooth-low-energy';
-import { CapacitorUpdater } from '@capgo/capacitor-updater';
+// @capgo/capacitor-updater has no Capacitor 9 release yet. No-op stand-in for the example app until it does.
+const CapacitorUpdater = {
+  notifyAppReady: async () => undefined,
+};
 import './style.css';
 
 let connectedDeviceId = null;
