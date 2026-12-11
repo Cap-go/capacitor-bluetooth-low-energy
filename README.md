@@ -155,8 +155,6 @@ The shim lives in the plugin JS bundle, auto-initializes the plugin in central m
 
 Current native limitation: `requestDevice()` resolves the first matching scanned device instead of opening the browser chooser UI. If you need a custom picker or peripheral-mode flows, keep using the direct plugin API.
 
-## API
-
 <!-- capgo-related-plugins:start -->
 ## Related Capgo Plugins
 
@@ -172,6 +170,8 @@ If you only need one isolated capability from this plugin without the full featu
 - [`@capgo/capacitor-uwb`](https://github.com/Cap-go/capacitor-uwb) ([docs](https://capgo.app/docs/plugins/uwb/)) — Ultra-Wideband (UWB) centimeter-accurate peer distance and direction ranging. High-precision short-range spatial ranging complement to BLE/iBeacon proximity.
 
 <!-- capgo-related-plugins:end -->
+
+## API
 
 <docgen-index>
 
