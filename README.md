@@ -157,6 +157,22 @@ Current native limitation: `requestDevice()` resolves the first matching scanned
 
 ## API
 
+<!-- capgo-related-plugins:start -->
+## Related Capgo Plugins
+
+### Looking for a smaller, single-purpose plugin?
+
+If you only need one isolated capability from this plugin without the full feature set:
+
+- [`@capgo/capacitor-ibeacon`](https://github.com/Cap-go/capacitor-ibeacon) ([docs](https://capgo.app/docs/plugins/ibeacon/)) — Focused alternative if you only need Bluetooth Low Energy beacon scanning, proximity detection, and advertising. Dedicated iBeacon protocol support (region monitoring, background wakeups, beacon ranging, ARMA distance filtering, CoreLocation integration) without manual BLE packet parsing.
+- [`@capgo/capacitor-bluedriver`](https://github.com/Cap-go/capacitor-bluedriver) ([docs](https://capgo.app/docs/plugins/bluedriver/)) — Focused alternative if you only need Bluetooth Low Energy communication with BlueDriver Pro OBD-II automotive scan tools. Turn-key OBD-II vehicle diagnostics (`readPid`, `readDtcs`, `clearDtcs`, `readVehicleInfo`, `runFullScan`, `runBatteryCheck`) without implementing raw BLE GATT + OBD-II protocols.
+
+### Complementary Capgo plugins
+
+- [`@capgo/capacitor-uwb`](https://github.com/Cap-go/capacitor-uwb) ([docs](https://capgo.app/docs/plugins/uwb/)) — Ultra-Wideband (UWB) centimeter-accurate peer distance and direction ranging. High-precision short-range spatial ranging complement to BLE/iBeacon proximity.
+
+<!-- capgo-related-plugins:end -->
+
 <docgen-index>
 
 * [`initialize(...)`](#initialize)
