@@ -145,4 +145,48 @@ class BluetoothLowEnergyTests: XCTestCase {
         }
     }
 
+    func testPartialUnsubscribeKeepsTargetedNotifyOnOtherCharacteristic() throws {
+        var subscriptions = GattCharacteristicSubscriptions<String>()
+        let deviceId = "central-1"
+        let charA = "1800/fff1"
+        let charB = "1800/fff2"
+        subscriptions.subscribe(characteristicKey: charA, deviceId: deviceId, central: "peer")
+        subscriptions.subscribe(characteristicKey: charB, deviceId: deviceId, central: "peer")
+        subscriptions.unsubscribe(characteristicKey: charA, deviceId: deviceId)
+        XCTAssertTrue(subscriptions.hasSubscription(deviceId: deviceId))
+
+        let unsubscribedResult = GattNotificationTarget.resolveCentrals(
+            deviceId: deviceId,
+            connectedCentrals: subscriptions.subscribers(forCharacteristicKey: charA)
+        )
+        switch unsubscribedResult {
+        case .success:
+            XCTFail("Expected failure when central unsubscribed from this characteristic")
+        case .failure(let error):
+            XCTAssertEqual(error.localizedDescription, "Central not connected")
+        }
+
+        let stillSubscribedResult = GattNotificationTarget.resolveCentrals(
+            deviceId: deviceId,
+            connectedCentrals: subscriptions.subscribers(forCharacteristicKey: charB)
+        )
+        switch stillSubscribedResult {
+        case .success(let targets):
+            XCTAssertEqual(targets, ["peer"])
+        case .failure:
+            XCTFail("Expected success when central remains subscribed to the other characteristic")
+        }
+
+        let broadcastResult = GattNotificationTarget.resolveCentrals(
+            deviceId: nil,
+            connectedCentrals: subscriptions.subscribers(forCharacteristicKey: charB)
+        )
+        switch broadcastResult {
+        case .success(let targets):
+            XCTAssertEqual(Set(targets), Set(["peer"]))
+        case .failure:
+            XCTFail("Expected broadcast to remaining subscribers on characteristic B")
+        }
+    }
+
 }
