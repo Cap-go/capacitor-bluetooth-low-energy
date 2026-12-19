@@ -1,3 +1,4 @@
+import CoreBluetooth
 import Foundation
 
 struct GattCharacteristicSubscriptions<T> {
@@ -37,7 +38,22 @@ struct GattCharacteristicSubscriptions<T> {
     }
 
     mutating func removeSubscriptions(forServiceUUID serviceUUID: String) {
-        let prefix = serviceUUID + "/"
-        subscribersByCharacteristicKey = subscribersByCharacteristicKey.filter { !$0.key.hasPrefix(prefix) }
+        removeSubscriptions(matchingServiceId: CBUUID(string: serviceUUID))
+    }
+
+    @discardableResult
+    mutating func removeSubscriptions(matchingServiceId serviceId: CBUUID) -> Set<String> {
+        var removedDeviceIds = Set<String>()
+        var kept: [String: [String: T]] = [:]
+        for (key, map) in subscribersByCharacteristicKey {
+            let servicePart = key.split(separator: "/", maxSplits: 1).first.map(String.init) ?? key
+            if CBUUID(string: servicePart) == serviceId {
+                removedDeviceIds.formUnion(map.keys)
+            } else {
+                kept[key] = map
+            }
+        }
+        subscribersByCharacteristicKey = kept
+        return removedDeviceIds
     }
 }

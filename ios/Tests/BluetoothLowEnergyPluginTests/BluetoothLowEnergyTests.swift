@@ -145,6 +145,73 @@ class BluetoothLowEnergyTests: XCTestCase {
         }
     }
 
+    func testStagingDoesNotCommitPartialCharacteristicsOnDescriptorError() throws {
+        let definitions: [[String: Any]] = [
+            ["uuid": "fff1", "properties": ["read": true]],
+            [
+                "uuid": "fff2",
+                "properties": ["read": true],
+                "descriptors": [["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [255]]],
+            ],
+        ]
+        XCTAssertThrowsError(try GattServiceStaging.buildCharacteristics(serviceUUID: "180D", characteristics: definitions))
+    }
+
+    func testRemoveSubscriptionsMatchesCanonicalServiceUuid() throws {
+        var subscriptions = GattCharacteristicSubscriptions<String>()
+        let deviceId = "central-1"
+        subscriptions.subscribe(characteristicKey: "180D/fff1", deviceId: deviceId, central: "peer")
+        subscriptions.removeSubscriptions(matchingServiceId: CBUUID(string: "0000180D-0000-1000-8000-00805F9B34FB"))
+        XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
+    }
+
+    func testNotifyValueCommitPreservesPreviousWhenDeliveryFails() throws {
+        let previous = Data([1, 2, 3])
+        let payload = Data([9, 9])
+        XCTAssertEqual(
+            GattNotifyValueCommit.valueToStore(afterNotifySucceeded: previous, newValue: payload, notifySucceeded: false),
+            previous
+        )
+        XCTAssertEqual(
+            GattNotifyValueCommit.valueToStore(afterNotifySucceeded: previous, newValue: payload, notifySucceeded: true),
+            payload
+        )
+    }
+
+    func testUnresolvedNotifyTargetDoesNotChangeCommittedValue() throws {
+        var stored = Data([0xAA])
+        let previous = stored
+        let payload = Data([0xBB])
+        let resolve = GattNotificationTarget.resolveCentrals(deviceId: "missing", connectedCentrals: ["other": "central"])
+        switch resolve {
+        case .success:
+            XCTFail("Expected unresolved target")
+        case .failure:
+            break
+        }
+        let committed = GattNotifyValueCommit.valueToStore(
+            afterNotifySucceeded: previous,
+            newValue: payload,
+            notifySucceeded: false
+        )
+        stored = committed ?? stored
+        XCTAssertEqual(stored, Data([0xAA]))
+    }
+
+    func testPrunePolicyKeepsReadWriteCentralWhenRemovingUnrelatedService() throws {
+        let formerlySubscribedOnRemovedService: Set<String> = ["subscribed-central"]
+        let toDisconnect = GattCentralPrunePolicy.deviceIdsToDisconnect(
+            formerlySubscribedOnRemovedService: formerlySubscribedOnRemovedService
+        ) { deviceId in
+            deviceId != "subscribed-central"
+        }
+        XCTAssertEqual(toDisconnect, ["subscribed-central"])
+        let keepReadWrite = GattCentralPrunePolicy.deviceIdsToDisconnect(
+            formerlySubscribedOnRemovedService: []
+        ) { _ in false }
+        XCTAssertTrue(keepReadWrite.isEmpty)
+    }
+
     func testRemoveServiceClearsStaleSubscriptionsForFinalDisconnect() throws {
         var subscriptions = GattCharacteristicSubscriptions<String>()
         let deviceId = "central-1"
