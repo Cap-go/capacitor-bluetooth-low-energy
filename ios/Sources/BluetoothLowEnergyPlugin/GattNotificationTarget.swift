@@ -7,7 +7,7 @@ enum GattNotificationTarget {
                 return .failure(NSError(
                     domain: "BluetoothLowEnergy",
                     code: 4,
-                    userInfo: [NSLocalizedDescriptionKey: "Central not connected"]
+                    userInfo: [NSLocalizedDescriptionKey: "Central not connected or not subscribed to this characteristic"]
                 ))
             }
             return .success([central])

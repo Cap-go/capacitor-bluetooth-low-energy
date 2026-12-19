@@ -12,7 +12,8 @@ enum GattMutableDescriptorSupport {
     }
 
     static func makeDescriptor(uuidString: String, value: Data) throws -> CBMutableDescriptor? {
-        let uuid = CBUUID(string: uuidString)
+        let canonicalUuidString = try GattUuidCanonicalization.canonicalUuidString(uuidString)
+        let uuid = CBUUID(string: canonicalUuidString)
         if isClientCharacteristicConfiguration(uuid) {
             return nil
         }

@@ -133,7 +133,7 @@ class BluetoothLowEnergyTests: XCTestCase {
         case .success:
             XCTFail("Expected failure when deviceId is not connected")
         case .failure(let error):
-            XCTAssertEqual(error.localizedDescription, "Central not connected")
+            XCTAssertEqual(error.localizedDescription, "Central not connected or not subscribed to this characteristic")
             XCTAssertEqual(error.code, 4)
         }
     }
@@ -144,8 +144,24 @@ class BluetoothLowEnergyTests: XCTestCase {
         case .success:
             XCTFail("Expected failure when no centrals remain tracked")
         case .failure(let error):
-            XCTAssertEqual(error.localizedDescription, "Central not connected")
+            XCTAssertEqual(error.localizedDescription, "Central not connected or not subscribed to this characteristic")
         }
+    }
+
+    func testInvalidDescriptorUuidThrowsInsteadOfCrashing() throws {
+        XCTAssertThrowsError(try GattMutableDescriptorSupport.makeDescriptor(uuidString: "xyz", value: Data())) { error in
+            XCTAssertEqual((error as NSError).code, 7)
+        }
+    }
+
+    func testHyphenless128BitDescriptorUuidIsAccepted() throws {
+        let hyphenless = "0000290100001000800000805f9b34fb"
+        let descriptor = try GattMutableDescriptorSupport.makeDescriptor(uuidString: hyphenless, value: Data([0x41]))
+        XCTAssertNotNil(descriptor)
+        XCTAssertEqual(
+            descriptor?.uuid,
+            CBUUID(string: CBUUIDCharacteristicUserDescriptionString)
+        )
     }
 
     func testStagingDoesNotCommitPartialCharacteristicsOnDescriptorError() throws {
@@ -291,7 +307,7 @@ class BluetoothLowEnergyTests: XCTestCase {
         case .success:
             XCTFail("Expected failure when central unsubscribed from this characteristic")
         case .failure(let error):
-            XCTAssertEqual(error.localizedDescription, "Central not connected")
+            XCTAssertEqual(error.localizedDescription, "Central not connected or not subscribed to this characteristic")
         }
 
         let stillSubscribedResult = GattNotificationTarget.resolveCentrals(
