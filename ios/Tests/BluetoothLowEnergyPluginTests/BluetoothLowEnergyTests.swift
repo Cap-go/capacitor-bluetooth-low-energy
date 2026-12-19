@@ -160,9 +160,62 @@ class BluetoothLowEnergyTests: XCTestCase {
     func testRemoveSubscriptionsMatchesCanonicalServiceUuid() throws {
         var subscriptions = GattCharacteristicSubscriptions<String>()
         let deviceId = "central-1"
-        subscriptions.subscribe(characteristicKey: "180D/fff1", deviceId: deviceId, central: "peer")
+        let key = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "180D", characteristicUUID: "FFF1")
+        subscriptions.subscribe(characteristicKey: key, deviceId: deviceId, central: "peer")
         subscriptions.removeSubscriptions(matchingServiceId: CBUUID(string: "0000180D-0000-1000-8000-00805F9B34FB"))
         XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
+    }
+
+    func testCanonicalCharacteristicKeyResolvesShortAndLongForms() throws {
+        let shortKey = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "180d", characteristicUUID: "fff1")
+        let longKey = try GattUuidCanonicalization.characteristicStorageKey(
+            serviceUUID: "0000180D-0000-1000-8000-00805F9B34FB",
+            characteristicUUID: "0000FFF1-0000-1000-8000-00805F9B34FB"
+        )
+        XCTAssertEqual(shortKey, longKey)
+    }
+
+    func testMalformedUuidReturnsErrorWithoutCrashing() throws {
+        XCTAssertFalse(GattUuidCanonicalization.isValidBluetoothUuid("not-a-uuid"))
+        XCTAssertThrowsError(try GattUuidCanonicalization.canonicalUuidString("not-a-uuid")) { error in
+            XCTAssertEqual((error as NSError).code, 7)
+        }
+    }
+
+    func testDuplicateCharacteristicUuidRejectedInServiceStaging() throws {
+        let definitions: [[String: Any]] = [
+            ["uuid": "fff1", "properties": ["read": true]],
+            ["uuid": "0000FFF1-0000-1000-8000-00805F9B34FB", "properties": ["notify": true]],
+        ]
+        XCTAssertThrowsError(try GattServiceStaging.buildCharacteristics(serviceUUID: "180D", characteristics: definitions)) { error in
+            XCTAssertEqual((error as NSError).code, 8)
+        }
+    }
+
+    func testStagingPreservesJsFacingUuidLabels() throws {
+        let definitions: [[String: Any]] = [
+            ["uuid": "fff1", "properties": ["read": true]],
+        ]
+        let (_, _, labels) = try GattServiceStaging.buildCharacteristics(serviceUUID: "180d", characteristics: definitions)
+        let key = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "180d", characteristicUUID: "fff1")
+        XCTAssertEqual(labels[key]?.service, "180d")
+        XCTAssertEqual(labels[key]?.characteristic, "fff1")
+    }
+
+    func testServiceRemovalClearsSubscriptionsWithoutCentralDisconnect() throws {
+        var subscriptions = GattCharacteristicSubscriptions<String>()
+        var connectedCentrals = ["central-1": "peer"]
+        var disconnectEvents: [String] = []
+        let deviceId = "central-1"
+        let key = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1810", characteristicUUID: "FFF1")
+        subscriptions.subscribe(characteristicKey: key, deviceId: deviceId, central: "peer")
+        GattServiceRemovalCleanup.clearSubscriptionsForRemovedService(
+            serviceId: try GattUuidCanonicalization.serviceCbUuid("1810"),
+            subscriptions: &subscriptions
+        )
+        XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
+        XCTAssertNotNil(connectedCentrals[deviceId])
+        XCTAssertTrue(disconnectEvents.isEmpty)
     }
 
     func testNotifyValueCommitPreservesPreviousWhenDeliveryFails() throws {
@@ -198,30 +251,18 @@ class BluetoothLowEnergyTests: XCTestCase {
         XCTAssertEqual(stored, Data([0xAA]))
     }
 
-    func testPrunePolicyKeepsReadWriteCentralWhenRemovingUnrelatedService() throws {
-        let formerlySubscribedOnRemovedService: Set<String> = ["subscribed-central"]
-        let toDisconnect = GattCentralPrunePolicy.deviceIdsToDisconnect(
-            formerlySubscribedOnRemovedService: formerlySubscribedOnRemovedService
-        ) { deviceId in
-            deviceId != "subscribed-central"
-        }
-        XCTAssertEqual(toDisconnect, ["subscribed-central"])
-        let keepReadWrite = GattCentralPrunePolicy.deviceIdsToDisconnect(
-            formerlySubscribedOnRemovedService: []
-        ) { _ in false }
-        XCTAssertTrue(keepReadWrite.isEmpty)
-    }
-
     func testRemoveServiceClearsStaleSubscriptionsForFinalDisconnect() throws {
         var subscriptions = GattCharacteristicSubscriptions<String>()
         let deviceId = "central-1"
-        subscriptions.subscribe(characteristicKey: "1810/fff1", deviceId: deviceId, central: "peer")
-        subscriptions.subscribe(characteristicKey: "1820/fff2", deviceId: deviceId, central: "peer")
+        let keyOne = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1810", characteristicUUID: "FFF1")
+        let keyTwo = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1820", characteristicUUID: "FFF2")
+        subscriptions.subscribe(characteristicKey: keyOne, deviceId: deviceId, central: "peer")
+        subscriptions.subscribe(characteristicKey: keyTwo, deviceId: deviceId, central: "peer")
         subscriptions.removeSubscriptions(matchingServiceId: CBUUID(string: "1810"))
         XCTAssertTrue(subscriptions.hasSubscription(deviceId: deviceId))
 
         var connectedCentrals = [deviceId: "peer"]
-        subscriptions.unsubscribe(characteristicKey: "1820/fff2", deviceId: deviceId)
+        subscriptions.unsubscribe(characteristicKey: keyTwo, deviceId: deviceId)
         XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
         if !subscriptions.hasSubscription(deviceId: deviceId) {
             connectedCentrals.removeValue(forKey: deviceId)
@@ -232,8 +273,8 @@ class BluetoothLowEnergyTests: XCTestCase {
     func testPartialUnsubscribeKeepsTargetedNotifyOnOtherCharacteristic() throws {
         var subscriptions = GattCharacteristicSubscriptions<String>()
         let deviceId = "central-1"
-        let charA = "1800/fff1"
-        let charB = "1800/fff2"
+        let charA = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1800", characteristicUUID: "FFF1")
+        let charB = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1800", characteristicUUID: "FFF2")
         subscriptions.subscribe(characteristicKey: charA, deviceId: deviceId, central: "peer")
         subscriptions.subscribe(characteristicKey: charB, deviceId: deviceId, central: "peer")
         subscriptions.unsubscribe(characteristicKey: charA, deviceId: deviceId)

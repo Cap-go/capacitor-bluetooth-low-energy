@@ -8,6 +8,7 @@ public class BluetoothLowEnergy: NSObject {
     private var peripheralManager: CBPeripheralManager?
     private var localGattServices: [CBUUID: CBMutableService] = [:]
     private var localGattCharacteristics: [String: CBMutableCharacteristic] = [:]
+    private var characteristicJsLabels: [String: (service: String, characteristic: String)] = [:]
     private var connectedCentrals: [String: CBCentral] = [:]
     private var characteristicSubscriptions = GattCharacteristicSubscriptions<CBCentral>()
 
@@ -387,7 +388,13 @@ public class BluetoothLowEnergy: NSObject {
             return
         }
 
-        let serviceId = CBUUID(string: serviceUUID)
+        let serviceId: CBUUID
+        do {
+            serviceId = try GattUuidCanonicalization.serviceCbUuid(serviceUUID)
+        } catch {
+            completion(error)
+            return
+        }
         if localGattServices[serviceId] != nil {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Service already exists"]))
             return
@@ -395,8 +402,9 @@ public class BluetoothLowEnergy: NSObject {
 
         let staged: [String: CBMutableCharacteristic]
         let mutableCharacteristics: [CBMutableCharacteristic]
+        let jsLabels: [String: (service: String, characteristic: String)]
         do {
-            (staged, mutableCharacteristics) = try GattServiceStaging.buildCharacteristics(
+            (staged, mutableCharacteristics, jsLabels) = try GattServiceStaging.buildCharacteristics(
                 serviceUUID: serviceUUID,
                 characteristics: characteristics
             )
@@ -409,6 +417,7 @@ public class BluetoothLowEnergy: NSObject {
         service.characteristics = mutableCharacteristics
         for (key, characteristic) in staged {
             localGattCharacteristics[key] = characteristic
+            characteristicJsLabels[key] = jsLabels[key]
         }
         localGattServices[serviceId] = service
         peripheralManager.add(service)
@@ -420,7 +429,13 @@ public class BluetoothLowEnergy: NSObject {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
         }
-        let serviceId = CBUUID(string: serviceUUID)
+        let serviceId: CBUUID
+        do {
+            serviceId = try GattUuidCanonicalization.serviceCbUuid(serviceUUID)
+        } catch {
+            completion(error)
+            return
+        }
         guard let service = localGattServices.removeValue(forKey: serviceId) else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 2, userInfo: [NSLocalizedDescriptionKey: "Service not found"]))
             return
@@ -429,15 +444,20 @@ public class BluetoothLowEnergy: NSObject {
             let servicePart = key.split(separator: "/", maxSplits: 1).first.map(String.init) ?? key
             return CBUUID(string: servicePart) != serviceId
         }
-        let formerlySubscribed = characteristicSubscriptions.removeSubscriptions(matchingServiceId: serviceId)
-        pruneCentralsAfterServiceRemoval(formerlySubscribedDeviceIds: formerlySubscribed)
+        characteristicJsLabels = characteristicJsLabels.filter { key, _ in
+            let servicePart = key.split(separator: "/", maxSplits: 1).first.map(String.init) ?? key
+            return CBUUID(string: servicePart) != serviceId
+        }
+        GattServiceRemovalCleanup.clearSubscriptionsForRemovedService(
+            serviceId: serviceId,
+            subscriptions: &characteristicSubscriptions
+        )
         peripheralManager.remove(service)
         completion(nil)
     }
 
     func setGattCharacteristicValue(serviceUUID: String, characteristicUUID: String, value: [Int], completion: @escaping (Error?) -> Void) {
-        guard let characteristic = localGattCharacteristics[characteristicKey(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID)] else {
-            completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic not found"]))
+        guard let characteristic = lookupLocalCharacteristic(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion) else {
             return
         }
         characteristic.value = Data(value.map { UInt8(truncatingIfNeeded: $0) })
@@ -449,15 +469,24 @@ public class BluetoothLowEnergy: NSObject {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
         }
-        guard let characteristic = localGattCharacteristics[characteristicKey(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID)] else {
+        let storageKey: String
+        do {
+            storageKey = try GattUuidCanonicalization.characteristicStorageKey(
+                serviceUUID: serviceUUID,
+                characteristicUUID: characteristicUUID
+            )
+        } catch {
+            completion(error)
+            return
+        }
+        guard let characteristic = localGattCharacteristics[storageKey] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 2, userInfo: [NSLocalizedDescriptionKey: "Characteristic not found"]))
             return
         }
         let data = Data(value.map { UInt8(truncatingIfNeeded: $0) })
         let previousValue = characteristic.value
         let centrals: [CBCentral]
-        let characteristicKey = characteristicKey(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID)
-        let subscribed = characteristicSubscriptions.subscribers(forCharacteristicKey: characteristicKey)
+        let subscribed = characteristicSubscriptions.subscribers(forCharacteristicKey: storageKey)
         switch GattNotificationTarget.resolveCentrals(deviceId: deviceId, connectedCentrals: subscribed) {
         case .success(let resolved):
             centrals = resolved
@@ -481,16 +510,26 @@ public class BluetoothLowEnergy: NSObject {
         completion(nil)
     }
 
-    private func pruneCentralsAfterServiceRemoval(formerlySubscribedDeviceIds: Set<String>) {
-        let toDisconnect = GattCentralPrunePolicy.deviceIdsToDisconnect(
-            formerlySubscribedOnRemovedService: formerlySubscribedDeviceIds
-        ) { deviceId in
-            characteristicSubscriptions.hasSubscription(deviceId: deviceId)
+    private func lookupLocalCharacteristic(
+        serviceUUID: String,
+        characteristicUUID: String,
+        completion: @escaping (Error?) -> Void
+    ) -> CBMutableCharacteristic? {
+        let storageKey: String
+        do {
+            storageKey = try GattUuidCanonicalization.characteristicStorageKey(
+                serviceUUID: serviceUUID,
+                characteristicUUID: characteristicUUID
+            )
+        } catch {
+            completion(error)
+            return nil
         }
-        for deviceId in toDisconnect {
-            connectedCentrals.removeValue(forKey: deviceId)
-            plugin?.emitCentralDisconnected(deviceId: deviceId)
+        guard let characteristic = localGattCharacteristics[storageKey] else {
+            completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic not found"]))
+            return nil
         }
+        return characteristic
     }
 
     private func trackCentralConnection(_ central: CBCentral) {
@@ -501,18 +540,18 @@ public class BluetoothLowEnergy: NSObject {
         }
     }
 
-    private func characteristicKey(serviceUUID: String, characteristicUUID: String) -> String {
-        return "\(serviceUUID)/\(characteristicUUID)"
+    private func storageKey(for characteristic: CBMutableCharacteristic) -> String? {
+        for (key, value) in localGattCharacteristics where value === characteristic {
+            return key
+        }
+        return nil
     }
 
     private func characteristicInfo(for characteristic: CBMutableCharacteristic) -> (service: String, characteristic: String)? {
-        for (key, value) in localGattCharacteristics where value === characteristic {
-            let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
-            if parts.count == 2 {
-                return (parts[0], parts[1])
-            }
+        guard let key = storageKey(for: characteristic) else {
+            return nil
         }
-        return nil
+        return characteristicJsLabels[key]
     }
 
     // MARK: - Private Helpers
@@ -641,6 +680,7 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
         if peripheral.state != .poweredOn {
             localGattServices.removeAll()
             localGattCharacteristics.removeAll()
+            characteristicJsLabels.removeAll()
             for deviceId in Array(connectedCentrals.keys) {
                 plugin?.emitCentralDisconnected(deviceId: deviceId)
             }
@@ -654,9 +694,9 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
         let deviceId = central.identifier.uuidString
         let wasConnected = connectedCentrals[deviceId] != nil
         connectedCentrals[deviceId] = central
-        if let mutable = characteristic as? CBMutableCharacteristic, let info = characteristicInfo(for: mutable) {
+        if let mutable = characteristic as? CBMutableCharacteristic, let key = storageKey(for: mutable) {
             characteristicSubscriptions.subscribe(
-                characteristicKey: characteristicKey(serviceUUID: info.service, characteristicUUID: info.characteristic),
+                characteristicKey: key,
                 deviceId: deviceId,
                 central: central
             )
@@ -668,11 +708,8 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
         let deviceId = central.identifier.uuidString
-        if let mutable = characteristic as? CBMutableCharacteristic, let info = characteristicInfo(for: mutable) {
-            characteristicSubscriptions.unsubscribe(
-                characteristicKey: characteristicKey(serviceUUID: info.service, characteristicUUID: info.characteristic),
-                deviceId: deviceId
-            )
+        if let mutable = characteristic as? CBMutableCharacteristic, let key = storageKey(for: mutable) {
+            characteristicSubscriptions.unsubscribe(characteristicKey: key, deviceId: deviceId)
         }
         if !characteristicSubscriptions.hasSubscription(deviceId: deviceId) {
             connectedCentrals.removeValue(forKey: deviceId)
