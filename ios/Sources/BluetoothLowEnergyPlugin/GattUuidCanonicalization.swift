@@ -17,11 +17,22 @@ enum GattUuidCanonicalization {
                 userInfo: [NSLocalizedDescriptionKey: "Invalid UUID: \(value)"]
             )
         }
-        return CBUUID(string: trimmed).uuidString
+        return canonicalKeyString(for: CBUUID(string: trimmed))
     }
 
     static func serviceCbUuid(_ value: String) throws -> CBUUID {
         CBUUID(string: try canonicalUuidString(value))
+    }
+
+    static func canonicalKeyString(for uuid: CBUUID) -> String {
+        let raw = uuid.uuidString.uppercased()
+        if raw.count == 4 {
+            return "0000\(raw)-0000-1000-8000-00805F9B34FB"
+        }
+        if raw.count == 8 {
+            return "\(raw)-0000-1000-8000-00805F9B34FB"
+        }
+        return raw
     }
 
     static func isValidBluetoothUuid(_ value: String) -> Bool {
