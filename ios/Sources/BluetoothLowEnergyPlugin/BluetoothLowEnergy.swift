@@ -455,6 +455,8 @@ public class BluetoothLowEnergy: NSObject {
             return
         }
         localGattCharacteristics = localGattCharacteristics.filter { !$0.key.hasPrefix(serviceUUID + "/") }
+        characteristicSubscriptions.removeSubscriptions(forServiceUUID: serviceUUID)
+        pruneCentralsWithoutActiveSubscriptions()
         peripheralManager.remove(service)
         completion(nil)
     }
@@ -497,6 +499,13 @@ public class BluetoothLowEnergy: NSObject {
         }
         _ = indicate
         completion(nil)
+    }
+
+    private func pruneCentralsWithoutActiveSubscriptions() {
+        for deviceId in Array(connectedCentrals.keys) where !characteristicSubscriptions.hasSubscription(deviceId: deviceId) {
+            connectedCentrals.removeValue(forKey: deviceId)
+            plugin?.emitCentralDisconnected(deviceId: deviceId)
+        }
     }
 
     private func trackCentralConnection(_ central: CBCentral) {

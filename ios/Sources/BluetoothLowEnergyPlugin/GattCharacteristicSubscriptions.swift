@@ -35,4 +35,9 @@ struct GattCharacteristicSubscriptions<T> {
     mutating func removeAll() {
         subscribersByCharacteristicKey.removeAll()
     }
+
+    mutating func removeSubscriptions(forServiceUUID serviceUUID: String) {
+        let prefix = serviceUUID + "/"
+        subscribersByCharacteristicKey = subscribersByCharacteristicKey.filter { !$0.key.hasPrefix(prefix) }
+    }
 }
