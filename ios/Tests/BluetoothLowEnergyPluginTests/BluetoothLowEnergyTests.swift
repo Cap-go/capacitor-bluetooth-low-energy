@@ -215,13 +215,13 @@ class BluetoothLowEnergyTests: XCTestCase {
     func testRemoveServiceClearsStaleSubscriptionsForFinalDisconnect() throws {
         var subscriptions = GattCharacteristicSubscriptions<String>()
         let deviceId = "central-1"
-        subscriptions.subscribe(characteristicKey: "svc-one/fff1", deviceId: deviceId, central: "peer")
-        subscriptions.subscribe(characteristicKey: "svc-two/fff2", deviceId: deviceId, central: "peer")
-        subscriptions.removeSubscriptions(forServiceUUID: "svc-one")
+        subscriptions.subscribe(characteristicKey: "1810/fff1", deviceId: deviceId, central: "peer")
+        subscriptions.subscribe(characteristicKey: "1820/fff2", deviceId: deviceId, central: "peer")
+        subscriptions.removeSubscriptions(matchingServiceId: CBUUID(string: "1810"))
         XCTAssertTrue(subscriptions.hasSubscription(deviceId: deviceId))
 
         var connectedCentrals = [deviceId: "peer"]
-        subscriptions.unsubscribe(characteristicKey: "svc-two/fff2", deviceId: deviceId)
+        subscriptions.unsubscribe(characteristicKey: "1820/fff2", deviceId: deviceId)
         XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
         if !subscriptions.hasSubscription(deviceId: deviceId) {
             connectedCentrals.removeValue(forKey: deviceId)
