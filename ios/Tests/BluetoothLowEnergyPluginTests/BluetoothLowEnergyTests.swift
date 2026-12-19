@@ -64,7 +64,7 @@ class BluetoothLowEnergyTests: XCTestCase {
         let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [0x48, 0x69]]])
         XCTAssertEqual(built.count, 1)
         XCTAssertEqual(built[0].uuid, CBUUID(string: uuid))
-        XCTAssertEqual(built[0].value as? Data, value)
+        XCTAssertEqual(built[0].value as? String, "Hi")
     }
 
     func testPreservesPresentationFormatDescriptor() throws {
@@ -81,7 +81,7 @@ class BluetoothLowEnergyTests: XCTestCase {
         let built = GattMutableDescriptorSupport.descriptors(from: [
             ["uuid": "2902"],
             ["uuid": "2900"],
-            ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [1]],
+            ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [0x48]],
         ])
         XCTAssertEqual(built.count, 1)
         XCTAssertEqual(built[0].uuid, CBUUID(string: CBUUIDCharacteristicUserDescriptionString))

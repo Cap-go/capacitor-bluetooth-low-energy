@@ -19,6 +19,10 @@ enum GattMutableDescriptorSupport {
         guard canCreateMutableDescriptor(uuid) else {
             return nil
         }
+        if uuid == CBUUID(string: CBUUIDCharacteristicUserDescriptionString) {
+            let text = String(data: value, encoding: .utf8) ?? ""
+            return CBMutableDescriptor(type: uuid, value: text as NSString)
+        }
         return CBMutableDescriptor(type: uuid, value: value)
     }
 
