@@ -28,7 +28,7 @@ class BluetoothLowEnergyTests: XCTestCase {
             permissions: [.readable]
         )
         XCTAssertNil(characteristic.descriptors)
-        let built = GattMutableDescriptorSupport.descriptors(from: [])
+        let built = try GattMutableDescriptorSupport.descriptors(from: [])
         XCTAssertTrue(built.isEmpty)
         XCTAssertNil(characteristic.descriptors)
     }
@@ -41,27 +41,27 @@ class BluetoothLowEnergyTests: XCTestCase {
             permissions: [.readable]
         )
         XCTAssertNil(characteristic.descriptors)
-        XCTAssertTrue(GattMutableDescriptorSupport.descriptors(from: []).isEmpty)
+        XCTAssertTrue(try GattMutableDescriptorSupport.descriptors(from: []).isEmpty)
     }
 
     func testSkipsClientCharacteristicConfigurationShortUuid() throws {
-        XCTAssertNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: "2902", value: Data()))
-        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": "2902", "value": [0, 1]]])
+        XCTAssertNil(try GattMutableDescriptorSupport.makeDescriptor(uuidString: "2902", value: Data()))
+        let built = try GattMutableDescriptorSupport.descriptors(from: [["uuid": "2902", "value": [0, 1]]])
         XCTAssertTrue(built.isEmpty)
     }
 
     func testSkipsClientCharacteristicConfigurationFullUuid() throws {
         let full = "00002902-0000-1000-8000-00805f9b34fb"
-        XCTAssertNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: full, value: Data()))
-        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": full, "value": [0]]])
+        XCTAssertNil(try GattMutableDescriptorSupport.makeDescriptor(uuidString: full, value: Data()))
+        let built = try GattMutableDescriptorSupport.descriptors(from: [["uuid": full, "value": [0]]])
         XCTAssertTrue(built.isEmpty)
     }
 
     func testPreservesUserDescriptionDescriptor() throws {
         let uuid = CBUUIDCharacteristicUserDescriptionString
         let value = Data([0x48, 0x69])
-        XCTAssertNotNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: uuid, value: value))
-        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [0x48, 0x69]]])
+        XCTAssertNotNil(try GattMutableDescriptorSupport.makeDescriptor(uuidString: uuid, value: value))
+        let built = try GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [0x48, 0x69]]])
         XCTAssertEqual(built.count, 1)
         XCTAssertEqual(built[0].uuid, CBUUID(string: uuid))
         XCTAssertEqual(built[0].value as? String, "Hi")
@@ -70,21 +70,79 @@ class BluetoothLowEnergyTests: XCTestCase {
     func testPreservesPresentationFormatDescriptor() throws {
         let uuid = CBUUIDCharacteristicFormatString
         let value = Data([0x04, 0x00, 0x27, 0xAD, 0x01, 0x00, 0x00])
-        XCTAssertNotNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: uuid, value: value))
-        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [0x04, 0x00, 0x27, 0xAD, 0x01, 0x00, 0x00]]])
+        XCTAssertNotNil(try GattMutableDescriptorSupport.makeDescriptor(uuidString: uuid, value: value))
+        let built = try GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [0x04, 0x00, 0x27, 0xAD, 0x01, 0x00, 0x00]]])
         XCTAssertEqual(built.count, 1)
         XCTAssertEqual(built[0].uuid, CBUUID(string: uuid))
     }
 
     func testSkipsUnsupportedDescriptorUuid() throws {
-        XCTAssertNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: "2900", value: Data()))
-        let built = GattMutableDescriptorSupport.descriptors(from: [
+        XCTAssertNil(try GattMutableDescriptorSupport.makeDescriptor(uuidString: "2900", value: Data()))
+        let built = try GattMutableDescriptorSupport.descriptors(from: [
             ["uuid": "2902"],
             ["uuid": "2900"],
             ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [0x48]],
         ])
         XCTAssertEqual(built.count, 1)
         XCTAssertEqual(built[0].uuid, CBUUID(string: CBUUIDCharacteristicUserDescriptionString))
+    }
+
+    func testRejectsInvalidUtf8UserDescription() throws {
+        XCTAssertThrowsError(try GattMutableDescriptorSupport.makeDescriptor(uuidString: CBUUIDCharacteristicUserDescriptionString, value: Data([0xFF]))) { error in
+            let nsError = error as NSError
+            XCTAssertEqual(nsError.domain, "BluetoothLowEnergy")
+            XCTAssertEqual(nsError.code, 6)
+        }
+        XCTAssertThrowsError(try GattMutableDescriptorSupport.descriptors(from: [
+            ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [255]],
+        ])) { error in
+            let nsError = error as NSError
+            XCTAssertEqual(nsError.code, 6)
+        }
+    }
+
+    func testNotificationTargetOmitsDeviceIdNotifiesAllConnected() throws {
+        let connected = ["a": 1, "b": 2]
+        let result = GattNotificationTarget.resolveCentrals(deviceId: nil, connectedCentrals: connected)
+        switch result {
+        case .success(let targets):
+            XCTAssertEqual(Set(targets), Set([1, 2]))
+        case .failure:
+            XCTFail("Expected success when deviceId is omitted")
+        }
+    }
+
+    func testNotificationTargetResolvesKnownDeviceId() throws {
+        let connected = ["central-a": "target"]
+        let result = GattNotificationTarget.resolveCentrals(deviceId: "central-a", connectedCentrals: connected)
+        switch result {
+        case .success(let targets):
+            XCTAssertEqual(targets, ["target"])
+        case .failure:
+            XCTFail("Expected success for connected central")
+        }
+    }
+
+    func testNotificationTargetRejectsUnknownDeviceIdWithoutFallback() throws {
+        let connected = ["other-central": "other"]
+        let result = GattNotificationTarget.resolveCentrals(deviceId: "missing-central", connectedCentrals: connected)
+        switch result {
+        case .success:
+            XCTFail("Expected failure when deviceId is not connected")
+        case .failure(let error):
+            XCTAssertEqual(error.localizedDescription, "Central not connected")
+            XCTAssertEqual(error.code, 4)
+        }
+    }
+
+    func testNotificationTargetRejectsUnsubscribedDeviceIdWhenNotTracked() throws {
+        let result = GattNotificationTarget.resolveCentrals(deviceId: "was-connected", connectedCentrals: [String: String]())
+        switch result {
+        case .success:
+            XCTFail("Expected failure when no centrals remain tracked")
+        case .failure(let error):
+            XCTAssertEqual(error.localizedDescription, "Central not connected")
+        }
     }
 
 }

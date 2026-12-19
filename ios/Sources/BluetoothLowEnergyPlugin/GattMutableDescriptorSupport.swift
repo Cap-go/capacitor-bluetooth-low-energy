@@ -11,7 +11,7 @@ enum GattMutableDescriptorSupport {
             || uuid == CBUUID(string: CBUUIDCharacteristicFormatString)
     }
 
-    static func makeDescriptor(uuidString: String, value: Data) -> CBMutableDescriptor? {
+    static func makeDescriptor(uuidString: String, value: Data) throws -> CBMutableDescriptor? {
         let uuid = CBUUID(string: uuidString)
         if isClientCharacteristicConfiguration(uuid) {
             return nil
@@ -20,13 +20,19 @@ enum GattMutableDescriptorSupport {
             return nil
         }
         if uuid == CBUUID(string: CBUUIDCharacteristicUserDescriptionString) {
-            let text = String(data: value, encoding: .utf8) ?? ""
+            guard let text = String(data: value, encoding: .utf8) else {
+                throw NSError(
+                    domain: "BluetoothLowEnergy",
+                    code: 6,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid UTF-8 for user description descriptor"]
+                )
+            }
             return CBMutableDescriptor(type: uuid, value: text as NSString)
         }
         return CBMutableDescriptor(type: uuid, value: value)
     }
 
-    static func descriptors(from definitions: [[String: Any]]) -> [CBMutableDescriptor] {
+    static func descriptors(from definitions: [[String: Any]]) throws -> [CBMutableDescriptor] {
         var mutableDescriptors: [CBMutableDescriptor] = []
         for descriptorDef in definitions {
             guard let descriptorUUID = descriptorDef["uuid"] as? String else { continue }
@@ -36,7 +42,7 @@ enum GattMutableDescriptorSupport {
             } else {
                 descriptorValue = Data()
             }
-            if let descriptor = makeDescriptor(uuidString: descriptorUUID, value: descriptorValue) {
+            if let descriptor = try makeDescriptor(uuidString: descriptorUUID, value: descriptorValue) {
                 mutableDescriptors.append(descriptor)
             }
         }

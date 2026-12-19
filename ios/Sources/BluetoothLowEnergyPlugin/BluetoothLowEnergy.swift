@@ -420,7 +420,13 @@ public class BluetoothLowEnergy: NSObject {
             }
 
             if let descriptors = characteristicDef["descriptors"] as? [[String: Any]] {
-                let built = GattMutableDescriptorSupport.descriptors(from: descriptors)
+                let built: [CBMutableDescriptor]
+                do {
+                    built = try GattMutableDescriptorSupport.descriptors(from: descriptors)
+                } catch {
+                    completion(error)
+                    return
+                }
                 if !built.isEmpty {
                     characteristic.descriptors = built
                 }
@@ -473,10 +479,12 @@ public class BluetoothLowEnergy: NSObject {
         let data = Data(value.map { UInt8(truncatingIfNeeded: $0) })
         characteristic.value = data
         let centrals: [CBCentral]
-        if let deviceId = deviceId, let central = connectedCentrals[deviceId] {
-            centrals = [central]
-        } else {
-            centrals = Array(connectedCentrals.values)
+        switch GattNotificationTarget.resolveCentrals(deviceId: deviceId, connectedCentrals: connectedCentrals) {
+        case .success(let resolved):
+            centrals = resolved
+        case .failure(let error):
+            completion(error)
+            return
         }
         let indicate = characteristic.properties.contains(.indicate)
         let success = peripheralManager.updateValue(data, for: characteristic, onSubscribedCentrals: centrals.isEmpty ? nil : centrals)
