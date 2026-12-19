@@ -17,11 +17,29 @@ enum GattUuidCanonicalization {
                 userInfo: [NSLocalizedDescriptionKey: "Invalid UUID: \(value)"]
             )
         }
-        return canonicalKeyString(for: CBUUID(string: trimmed))
+        let coreBluetoothForm = coreBluetoothUuidString(trimmed)
+        return canonicalKeyString(for: CBUUID(string: coreBluetoothForm))
     }
 
     static func serviceCbUuid(_ value: String) throws -> CBUUID {
         CBUUID(string: try canonicalUuidString(value))
+    }
+
+    static func coreBluetoothUuidString(_ trimmed: String) -> String {
+        if trimmed.count == 32 {
+            return hyphenate32HexUuid(trimmed)
+        }
+        return trimmed
+    }
+
+    static func hyphenate32HexUuid(_ value: String) -> String {
+        let upper = value.uppercased()
+        let start = upper.startIndex
+        let index8 = upper.index(start, offsetBy: 8)
+        let index12 = upper.index(start, offsetBy: 12)
+        let index16 = upper.index(start, offsetBy: 16)
+        let index20 = upper.index(start, offsetBy: 20)
+        return "\(upper[start..<index8])-\(upper[index8..<index12])-\(upper[index12..<index16])-\(upper[index16..<index20])-\(upper[index20...])"
     }
 
     static func canonicalKeyString(for uuid: CBUUID) -> String {

@@ -21,27 +21,30 @@ class BluetoothLowEnergyTests: XCTestCase {
     }
 
     func testNotifyCharacteristicDoesNotAttachManualCccd() throws {
-        let characteristic = CBMutableCharacteristic(
-            type: CBUUID(string: "FFF1"),
-            properties: [.notify],
-            value: nil,
-            permissions: [.readable]
+        let (_, characteristics, _) = try GattServiceStaging.buildCharacteristics(
+            serviceUUID: "180D",
+            characteristics: [["uuid": "FFF1", "properties": ["notify": true, "read": true]]]
         )
-        XCTAssertNil(characteristic.descriptors)
-        let built = try GattMutableDescriptorSupport.descriptors(from: [])
-        XCTAssertTrue(built.isEmpty)
-        XCTAssertNil(characteristic.descriptors)
+        XCTAssertEqual(characteristics.count, 1)
+        XCTAssertNil(characteristics[0].descriptors)
     }
 
     func testIndicateCharacteristicDoesNotAttachManualCccd() throws {
-        let characteristic = CBMutableCharacteristic(
-            type: CBUUID(string: "FFF2"),
-            properties: [.indicate],
-            value: nil,
-            permissions: [.readable]
+        let (_, characteristics, _) = try GattServiceStaging.buildCharacteristics(
+            serviceUUID: "180D",
+            characteristics: [["uuid": "FFF2", "properties": ["indicate": true, "read": true]]]
         )
-        XCTAssertNil(characteristic.descriptors)
-        XCTAssertTrue(try GattMutableDescriptorSupport.descriptors(from: []).isEmpty)
+        XCTAssertEqual(characteristics.count, 1)
+        XCTAssertNil(characteristics[0].descriptors)
+    }
+
+    func testHyphenless128BitUuidCanonicalizesWithoutCrashing() throws {
+        let hyphenless = "0000180D00001000800000805F9B34FB"
+        let expected = "0000180D-0000-1000-8000-00805F9B34FB"
+        XCTAssertEqual(GattUuidCanonicalization.coreBluetoothUuidString(hyphenless), expected)
+        let canonical = try GattUuidCanonicalization.canonicalUuidString(hyphenless)
+        XCTAssertEqual(canonical, expected)
+        XCTAssertEqual(CBUUID(string: canonical), CBUUID(string: expected))
     }
 
     func testSkipsClientCharacteristicConfigurationShortUuid() throws {
