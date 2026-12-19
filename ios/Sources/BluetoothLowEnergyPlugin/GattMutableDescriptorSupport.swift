@@ -1,0 +1,41 @@
+import CoreBluetooth
+import Foundation
+
+enum GattMutableDescriptorSupport {
+    static func isClientCharacteristicConfiguration(_ uuid: CBUUID) -> Bool {
+        uuid == CBUUID(string: CBUUIDClientCharacteristicConfigurationString)
+    }
+
+    static func canCreateMutableDescriptor(_ uuid: CBUUID) -> Bool {
+        uuid == CBUUID(string: CBUUIDCharacteristicUserDescriptionString)
+            || uuid == CBUUID(string: CBUUIDCharacteristicFormatString)
+    }
+
+    static func makeDescriptor(uuidString: String, value: Data) -> CBMutableDescriptor? {
+        let uuid = CBUUID(string: uuidString)
+        if isClientCharacteristicConfiguration(uuid) {
+            return nil
+        }
+        guard canCreateMutableDescriptor(uuid) else {
+            return nil
+        }
+        return CBMutableDescriptor(type: uuid, value: value)
+    }
+
+    static func descriptors(from definitions: [[String: Any]]) -> [CBMutableDescriptor] {
+        var mutableDescriptors: [CBMutableDescriptor] = []
+        for descriptorDef in definitions {
+            guard let descriptorUUID = descriptorDef["uuid"] as? String else { continue }
+            let descriptorValue: Data
+            if let value = descriptorDef["value"] as? [Int] {
+                descriptorValue = Data(value.map { UInt8(truncatingIfNeeded: $0) })
+            } else {
+                descriptorValue = Data()
+            }
+            if let descriptor = makeDescriptor(uuidString: descriptorUUID, value: descriptorValue) {
+                mutableDescriptors.append(descriptor)
+            }
+        }
+        return mutableDescriptors
+    }
+}

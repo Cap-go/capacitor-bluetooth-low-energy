@@ -419,24 +419,11 @@ public class BluetoothLowEnergy: NSObject {
                 characteristic.value = Data(value.map { UInt8(truncatingIfNeeded: $0) })
             }
 
-            if properties.contains(.notify) || properties.contains(.indicate) {
-                let ccc = CBMutableDescriptor(type: CBUUID(string: "2902"), value: Data())
-                characteristic.descriptors = [ccc]
-            }
-
             if let descriptors = characteristicDef["descriptors"] as? [[String: Any]] {
-                var mutableDescriptors = characteristic.descriptors ?? []
-                for descriptorDef in descriptors {
-                    guard let descriptorUUID = descriptorDef["uuid"] as? String else { continue }
-                    let descriptorValue: Data
-                    if let value = descriptorDef["value"] as? [Int] {
-                        descriptorValue = Data(value.map { UInt8(truncatingIfNeeded: $0) })
-                    } else {
-                        descriptorValue = Data()
-                    }
-                    mutableDescriptors.append(CBMutableDescriptor(type: CBUUID(string: descriptorUUID), value: descriptorValue))
+                let built = GattMutableDescriptorSupport.descriptors(from: descriptors)
+                if !built.isEmpty {
+                    characteristic.descriptors = built
                 }
-                characteristic.descriptors = mutableDescriptors
             }
 
             localGattCharacteristics[characteristicKey(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID)] = characteristic

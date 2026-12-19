@@ -1,3 +1,4 @@
+import CoreBluetooth
 import XCTest
 @testable import BluetoothLowEnergyPlugin
 
@@ -17,6 +18,73 @@ class BluetoothLowEnergyTests: XCTestCase {
         XCTAssertFalse(emitter.shouldEmit(enabled: true))
         emitter.reset()
         XCTAssertTrue(emitter.shouldEmit(enabled: true))
+    }
+
+    func testNotifyCharacteristicDoesNotAttachManualCccd() throws {
+        let characteristic = CBMutableCharacteristic(
+            type: CBUUID(string: "FFF1"),
+            properties: [.notify],
+            value: nil,
+            permissions: [.readable]
+        )
+        XCTAssertNil(characteristic.descriptors)
+        let built = GattMutableDescriptorSupport.descriptors(from: [])
+        XCTAssertTrue(built.isEmpty)
+        XCTAssertNil(characteristic.descriptors)
+    }
+
+    func testIndicateCharacteristicDoesNotAttachManualCccd() throws {
+        let characteristic = CBMutableCharacteristic(
+            type: CBUUID(string: "FFF2"),
+            properties: [.indicate],
+            value: nil,
+            permissions: [.readable]
+        )
+        XCTAssertNil(characteristic.descriptors)
+        XCTAssertTrue(GattMutableDescriptorSupport.descriptors(from: []).isEmpty)
+    }
+
+    func testSkipsClientCharacteristicConfigurationShortUuid() throws {
+        XCTAssertNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: "2902", value: Data()))
+        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": "2902", "value": [0, 1]]])
+        XCTAssertTrue(built.isEmpty)
+    }
+
+    func testSkipsClientCharacteristicConfigurationFullUuid() throws {
+        let full = "00002902-0000-1000-8000-00805f9b34fb"
+        XCTAssertNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: full, value: Data()))
+        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": full, "value": [0]]])
+        XCTAssertTrue(built.isEmpty)
+    }
+
+    func testPreservesUserDescriptionDescriptor() throws {
+        let uuid = CBUUIDCharacteristicUserDescriptionString
+        let value = Data([0x48, 0x69])
+        XCTAssertNotNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: uuid, value: value))
+        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [0x48, 0x69]]])
+        XCTAssertEqual(built.count, 1)
+        XCTAssertEqual(built[0].uuid, CBUUID(string: uuid))
+        XCTAssertEqual(built[0].value as? Data, value)
+    }
+
+    func testPreservesPresentationFormatDescriptor() throws {
+        let uuid = CBUUIDCharacteristicFormatString
+        let value = Data([0x04, 0x00, 0x27, 0xAD, 0x01, 0x00, 0x00])
+        XCTAssertNotNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: uuid, value: value))
+        let built = GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [0x04, 0x00, 0x27, 0xAD, 0x01, 0x00, 0x00]]])
+        XCTAssertEqual(built.count, 1)
+        XCTAssertEqual(built[0].uuid, CBUUID(string: uuid))
+    }
+
+    func testSkipsUnsupportedDescriptorUuid() throws {
+        XCTAssertNil(GattMutableDescriptorSupport.makeDescriptor(uuidString: "2900", value: Data()))
+        let built = GattMutableDescriptorSupport.descriptors(from: [
+            ["uuid": "2902"],
+            ["uuid": "2900"],
+            ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [1]],
+        ])
+        XCTAssertEqual(built.count, 1)
+        XCTAssertEqual(built[0].uuid, CBUUID(string: CBUUIDCharacteristicUserDescriptionString))
     }
 
 }
