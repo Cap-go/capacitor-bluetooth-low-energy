@@ -450,6 +450,8 @@ export interface BluetoothLowEnergyPlugin {
   /**
    * Remove a GATT service from the local GATT server.
    *
+   * On iOS, `centralDisconnected` is emitted for each central whose only subscriptions were on this service.
+   *
    * @param options - Service removal options
    * @returns Promise that resolves when the service is removed
    * @since 8.2.0
@@ -469,7 +471,8 @@ export interface BluetoothLowEnergyPlugin {
    * Notify connected centrals that a local GATT characteristic value changed.
    *
    * @param options - Notification options
-   * @returns Promise that resolves when the notification is sent
+   * @returns Promise that resolves when the notification is sent, and rejects when it cannot be sent.
+   * On iOS, the previous characteristic value is kept when sending fails.
    * @since 8.2.0
    */
   notifyGattCharacteristicChanged(options: NotifyGattCharacteristicChangedOptions): Promise<void>;
@@ -1579,6 +1582,10 @@ export interface GattCharacteristicDefinition {
 
   /**
    * Optional descriptors for this characteristic.
+   *
+   * On iOS, only the user description (`2901`) and presentation format (`2904`) descriptors can be added.
+   * The client characteristic configuration descriptor (`2902`) is ignored because iOS manages it.
+   * Any other descriptor UUID rejects `addGattService`.
    *
    * @since 8.2.0
    */

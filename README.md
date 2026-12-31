@@ -746,6 +746,8 @@ removeGattService(options: RemoveGattServiceOptions) => Promise<void>
 
 Remove a GATT service from the local GATT server.
 
+On iOS, `centralDisconnected` is emitted for each central whose only subscriptions were on this service.
+
 | Param         | Type                                                                          | Description               |
 | ------------- | ----------------------------------------------------------------------------- | ------------------------- |
 | **`options`** | <code><a href="#removegattserviceoptions">RemoveGattServiceOptions</a></code> | - Service removal options |
@@ -1391,12 +1393,12 @@ Options for adding a GATT service.
 
 A GATT characteristic definition for the local GATT server.
 
-| Prop              | Type                                                                          | Description                                   | Since |
-| ----------------- | ----------------------------------------------------------------------------- | --------------------------------------------- | ----- |
-| **`uuid`**        | <code>string</code>                                                           | The characteristic UUID.                      | 8.2.0 |
-| **`properties`**  | <code><a href="#characteristicproperties">CharacteristicProperties</a></code> | Properties of this characteristic.            | 8.2.0 |
-| **`value`**       | <code>number[]</code>                                                         | Initial value as an array of bytes.           | 8.2.0 |
-| **`descriptors`** | <code>GattDescriptorDefinition[]</code>                                       | Optional descriptors for this characteristic. | 8.2.0 |
+| Prop              | Type                                                                          | Description                                                                                                                                                                                                                                                                                            | Since |
+| ----------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
+| **`uuid`**        | <code>string</code>                                                           | The characteristic UUID.                                                                                                                                                                                                                                                                               | 8.2.0 |
+| **`properties`**  | <code><a href="#characteristicproperties">CharacteristicProperties</a></code> | Properties of this characteristic.                                                                                                                                                                                                                                                                     | 8.2.0 |
+| **`value`**       | <code>number[]</code>                                                         | Initial value as an array of bytes.                                                                                                                                                                                                                                                                    | 8.2.0 |
+| **`descriptors`** | <code>GattDescriptorDefinition[]</code>                                       | Optional descriptors for this characteristic. On iOS, only the user description (`2901`) and presentation format (`2904`) descriptors can be added. The client characteristic configuration descriptor (`2902`) is ignored because iOS manages it. Any other descriptor UUID rejects `addGattService`. | 8.2.0 |
 
 
 #### GattDescriptorDefinition

@@ -5,12 +5,12 @@ import CoreBluetooth
 public class BluetoothLowEnergy: NSObject {
     fileprivate weak var plugin: BluetoothLowEnergyPlugin?
     private var centralManager: CBCentralManager?
-    private var peripheralManager: CBPeripheralManager?
+    private var peripheralManager: GattPeripheralManaging?
     private var localGattServices: [CBUUID: CBMutableService] = [:]
     private var localGattCharacteristics: [String: CBMutableCharacteristic] = [:]
     private var characteristicJsLabels: [String: (service: String, characteristic: String)] = [:]
-    private var connectedCentrals: [String: CBCentral] = [:]
-    private var characteristicSubscriptions = GattCharacteristicSubscriptions<CBCentral>()
+    private var connectedCentrals: [String: GattCentral] = [:]
+    private var characteristicSubscriptions = GattCharacteristicSubscriptions<GattCentral>()
 
     private var discoveredPeripherals: [String: CBPeripheral] = [:]
     private var connectedPeripherals: [String: CBPeripheral] = [:]
@@ -34,6 +34,13 @@ public class BluetoothLowEnergy: NSObject {
 
     init(plugin: BluetoothLowEnergyPlugin) {
         self.plugin = plugin
+        super.init()
+    }
+
+    init(plugin: BluetoothLowEnergyPlugin, peripheralManager: GattPeripheralManaging) {
+        self.plugin = plugin
+        self.peripheralManager = peripheralManager
+        self.mode = "peripheral"
         super.init()
     }
 
@@ -448,11 +455,11 @@ public class BluetoothLowEnergy: NSObject {
             let servicePart = key.split(separator: "/", maxSplits: 1).first.map(String.init) ?? key
             return CBUUID(string: servicePart) != serviceId
         }
-        GattServiceRemovalCleanup.clearSubscriptionsForRemovedService(
-            serviceId: serviceId,
-            subscriptions: &characteristicSubscriptions
-        )
+        let unsubscribedDeviceIds = characteristicSubscriptions.removeSubscriptions(matchingServiceId: serviceId)
         peripheralManager.remove(service)
+        for deviceId in unsubscribedDeviceIds {
+            disconnectCentralIfUnsubscribed(deviceId: deviceId)
+        }
         completion(nil)
     }
 
@@ -485,7 +492,7 @@ public class BluetoothLowEnergy: NSObject {
         }
         let data = Data(value.map { UInt8(truncatingIfNeeded: $0) })
         let previousValue = characteristic.value
-        let centrals: [CBCentral]
+        let centrals: [GattCentral]
         let subscribed = characteristicSubscriptions.subscribers(forCharacteristicKey: storageKey)
         switch GattNotificationTarget.resolveCentrals(deviceId: deviceId, connectedCentrals: subscribed) {
         case .success(let resolved):
@@ -494,19 +501,16 @@ public class BluetoothLowEnergy: NSObject {
             completion(error)
             return
         }
-        let indicate = characteristic.properties.contains(.indicate)
-        let notifySucceeded = peripheralManager.updateValue(data, for: characteristic, onSubscribedCentrals: centrals.isEmpty ? nil : centrals)
-            || centrals.isEmpty
-        if !notifySucceeded {
-            completion(NSError(domain: "BluetoothLowEnergy", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to notify characteristic change"]))
-            return
-        }
+        let notifySucceeded = peripheralManager.sendUpdate(data, for: characteristic, to: centrals.isEmpty ? nil : centrals)
         characteristic.value = GattNotifyValueCommit.valueToStore(
             afterNotifySucceeded: previousValue,
             newValue: data,
-            notifySucceeded: true
+            notifySucceeded: notifySucceeded
         )
-        _ = indicate
+        guard notifySucceeded else {
+            completion(NSError(domain: "BluetoothLowEnergy", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to notify characteristic change"]))
+            return
+        }
         completion(nil)
     }
 
@@ -530,6 +534,14 @@ public class BluetoothLowEnergy: NSObject {
             return nil
         }
         return characteristic
+    }
+
+    private func disconnectCentralIfUnsubscribed(deviceId: String) {
+        guard !characteristicSubscriptions.hasSubscription(deviceId: deviceId),
+              connectedCentrals.removeValue(forKey: deviceId) != nil else {
+            return
+        }
+        plugin?.emitCentralDisconnected(deviceId: deviceId)
     }
 
     private func trackCentralConnection(_ central: CBCentral) {
@@ -677,7 +689,11 @@ extension BluetoothLowEnergy: CBCentralManagerDelegate {
 
 extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
     public func peripheralManagerDidUpdateState(_ peripheral: CBPeripheralManager) {
-        if peripheral.state != .poweredOn {
+        handlePeripheralManagerState(peripheral.state)
+    }
+
+    func handlePeripheralManagerState(_ state: CBManagerState) {
+        if state != .poweredOn {
             localGattServices.removeAll()
             localGattCharacteristics.removeAll()
             characteristicJsLabels.removeAll()
@@ -687,10 +703,14 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
             connectedCentrals.removeAll()
             characteristicSubscriptions.removeAll()
         }
-        emitAdapterStateIfNeeded(enabled: peripheral.state == .poweredOn)
+        emitAdapterStateIfNeeded(enabled: state == .poweredOn)
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didSubscribeTo characteristic: CBCharacteristic) {
+        handleSubscribe(central: central, characteristic: characteristic)
+    }
+
+    func handleSubscribe(central: GattCentral, characteristic: CBCharacteristic) {
         let deviceId = central.identifier.uuidString
         let wasConnected = connectedCentrals[deviceId] != nil
         connectedCentrals[deviceId] = central
@@ -707,14 +727,15 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
+        handleUnsubscribe(central: central, characteristic: characteristic)
+    }
+
+    func handleUnsubscribe(central: GattCentral, characteristic: CBCharacteristic) {
         let deviceId = central.identifier.uuidString
         if let mutable = characteristic as? CBMutableCharacteristic, let key = storageKey(for: mutable) {
             characteristicSubscriptions.unsubscribe(characteristicKey: key, deviceId: deviceId)
         }
-        if !characteristicSubscriptions.hasSubscription(deviceId: deviceId) {
-            connectedCentrals.removeValue(forKey: deviceId)
-            plugin?.emitCentralDisconnected(deviceId: deviceId)
-        }
+        disconnectCentralIfUnsubscribed(deviceId: deviceId)
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {

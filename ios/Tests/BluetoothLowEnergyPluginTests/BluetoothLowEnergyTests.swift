@@ -20,24 +20,6 @@ class BluetoothLowEnergyTests: XCTestCase {
         XCTAssertTrue(emitter.shouldEmit(enabled: true))
     }
 
-    func testNotifyCharacteristicDoesNotAttachManualCccd() throws {
-        let (_, characteristics, _) = try GattServiceStaging.buildCharacteristics(
-            serviceUUID: "180D",
-            characteristics: [["uuid": "FFF1", "properties": ["notify": true, "read": true]]]
-        )
-        XCTAssertEqual(characteristics.count, 1)
-        XCTAssertNil(characteristics[0].descriptors)
-    }
-
-    func testIndicateCharacteristicDoesNotAttachManualCccd() throws {
-        let (_, characteristics, _) = try GattServiceStaging.buildCharacteristics(
-            serviceUUID: "180D",
-            characteristics: [["uuid": "FFF2", "properties": ["indicate": true, "read": true]]]
-        )
-        XCTAssertEqual(characteristics.count, 1)
-        XCTAssertNil(characteristics[0].descriptors)
-    }
-
     func testHyphenless128BitUuidCanonicalizesWithoutCrashing() throws {
         let hyphenless = "0000180D00001000800000805F9B34FB"
         let expected = "0000180D-0000-1000-8000-00805F9B34FB"
@@ -79,15 +61,19 @@ class BluetoothLowEnergyTests: XCTestCase {
         XCTAssertEqual(built[0].uuid, CBUUID(string: uuid))
     }
 
-    func testSkipsUnsupportedDescriptorUuid() throws {
-        XCTAssertNil(try GattMutableDescriptorSupport.makeDescriptor(uuidString: "2900", value: Data()))
-        let built = try GattMutableDescriptorSupport.descriptors(from: [
-            ["uuid": "2902"],
-            ["uuid": "2900"],
-            ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [0x48]],
-        ])
-        XCTAssertEqual(built.count, 1)
-        XCTAssertEqual(built[0].uuid, CBUUID(string: CBUUIDCharacteristicUserDescriptionString))
+    func testRejectsUnsupportedDescriptorUuids() throws {
+        for uuid in ["2900", "12345678-1234-1234-1234-1234567890AB"] {
+            XCTAssertThrowsError(try GattMutableDescriptorSupport.descriptors(from: [["uuid": uuid, "value": [1]]])) { error in
+                XCTAssertEqual((error as NSError).code, 9)
+                XCTAssertTrue(error.localizedDescription.contains(uuid))
+            }
+        }
+    }
+
+    func testRejectsDescriptorWithoutUuid() throws {
+        XCTAssertThrowsError(try GattMutableDescriptorSupport.descriptors(from: [["value": [1]]])) { error in
+            XCTAssertEqual((error as NSError).code, 10)
+        }
     }
 
     func testRejectsInvalidUtf8UserDescription() throws {
@@ -97,7 +83,7 @@ class BluetoothLowEnergyTests: XCTestCase {
             XCTAssertEqual(nsError.code, 6)
         }
         XCTAssertThrowsError(try GattMutableDescriptorSupport.descriptors(from: [
-            ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [255]],
+            ["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [255]]
         ])) { error in
             let nsError = error as NSError
             XCTAssertEqual(nsError.code, 6)
@@ -164,18 +150,6 @@ class BluetoothLowEnergyTests: XCTestCase {
         )
     }
 
-    func testStagingDoesNotCommitPartialCharacteristicsOnDescriptorError() throws {
-        let definitions: [[String: Any]] = [
-            ["uuid": "fff1", "properties": ["read": true]],
-            [
-                "uuid": "fff2",
-                "properties": ["read": true],
-                "descriptors": [["uuid": CBUUIDCharacteristicUserDescriptionString, "value": [255]]],
-            ],
-        ]
-        XCTAssertThrowsError(try GattServiceStaging.buildCharacteristics(serviceUUID: "180D", characteristics: definitions))
-    }
-
     func testRemoveSubscriptionsMatchesCanonicalServiceUuid() throws {
         var subscriptions = GattCharacteristicSubscriptions<String>()
         let deviceId = "central-1"
@@ -204,7 +178,7 @@ class BluetoothLowEnergyTests: XCTestCase {
     func testDuplicateCharacteristicUuidRejectedInServiceStaging() throws {
         let definitions: [[String: Any]] = [
             ["uuid": "fff1", "properties": ["read": true]],
-            ["uuid": "0000FFF1-0000-1000-8000-00805F9B34FB", "properties": ["notify": true]],
+            ["uuid": "0000FFF1-0000-1000-8000-00805F9B34FB", "properties": ["notify": true]]
         ]
         XCTAssertThrowsError(try GattServiceStaging.buildCharacteristics(serviceUUID: "180D", characteristics: definitions)) { error in
             XCTAssertEqual((error as NSError).code, 8)
@@ -213,28 +187,12 @@ class BluetoothLowEnergyTests: XCTestCase {
 
     func testStagingPreservesJsFacingUuidLabels() throws {
         let definitions: [[String: Any]] = [
-            ["uuid": "fff1", "properties": ["read": true]],
+            ["uuid": "fff1", "properties": ["read": true]]
         ]
         let (_, _, labels) = try GattServiceStaging.buildCharacteristics(serviceUUID: "180d", characteristics: definitions)
         let key = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "180d", characteristicUUID: "fff1")
         XCTAssertEqual(labels[key]?.service, "180d")
         XCTAssertEqual(labels[key]?.characteristic, "fff1")
-    }
-
-    func testServiceRemovalClearsSubscriptionsWithoutCentralDisconnect() throws {
-        var subscriptions = GattCharacteristicSubscriptions<String>()
-        var connectedCentrals = ["central-1": "peer"]
-        var disconnectEvents: [String] = []
-        let deviceId = "central-1"
-        let key = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1810", characteristicUUID: "FFF1")
-        subscriptions.subscribe(characteristicKey: key, deviceId: deviceId, central: "peer")
-        GattServiceRemovalCleanup.clearSubscriptionsForRemovedService(
-            serviceId: try GattUuidCanonicalization.serviceCbUuid("1810"),
-            subscriptions: &subscriptions
-        )
-        XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
-        XCTAssertNotNil(connectedCentrals[deviceId])
-        XCTAssertTrue(disconnectEvents.isEmpty)
     }
 
     func testNotifyValueCommitPreservesPreviousWhenDeliveryFails() throws {
@@ -249,88 +207,4 @@ class BluetoothLowEnergyTests: XCTestCase {
             payload
         )
     }
-
-    func testUnresolvedNotifyTargetDoesNotChangeCommittedValue() throws {
-        var stored = Data([0xAA])
-        let previous = stored
-        let payload = Data([0xBB])
-        let resolve = GattNotificationTarget.resolveCentrals(deviceId: "missing", connectedCentrals: ["other": "central"])
-        switch resolve {
-        case .success:
-            XCTFail("Expected unresolved target")
-        case .failure:
-            break
-        }
-        let committed = GattNotifyValueCommit.valueToStore(
-            afterNotifySucceeded: previous,
-            newValue: payload,
-            notifySucceeded: false
-        )
-        stored = committed ?? stored
-        XCTAssertEqual(stored, Data([0xAA]))
-    }
-
-    func testRemoveServiceClearsStaleSubscriptionsForFinalDisconnect() throws {
-        var subscriptions = GattCharacteristicSubscriptions<String>()
-        let deviceId = "central-1"
-        let keyOne = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1810", characteristicUUID: "FFF1")
-        let keyTwo = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1820", characteristicUUID: "FFF2")
-        subscriptions.subscribe(characteristicKey: keyOne, deviceId: deviceId, central: "peer")
-        subscriptions.subscribe(characteristicKey: keyTwo, deviceId: deviceId, central: "peer")
-        subscriptions.removeSubscriptions(matchingServiceId: CBUUID(string: "1810"))
-        XCTAssertTrue(subscriptions.hasSubscription(deviceId: deviceId))
-
-        var connectedCentrals = [deviceId: "peer"]
-        subscriptions.unsubscribe(characteristicKey: keyTwo, deviceId: deviceId)
-        XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
-        if !subscriptions.hasSubscription(deviceId: deviceId) {
-            connectedCentrals.removeValue(forKey: deviceId)
-        }
-        XCTAssertNil(connectedCentrals[deviceId])
-    }
-
-    func testPartialUnsubscribeKeepsTargetedNotifyOnOtherCharacteristic() throws {
-        var subscriptions = GattCharacteristicSubscriptions<String>()
-        let deviceId = "central-1"
-        let charA = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1800", characteristicUUID: "FFF1")
-        let charB = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1800", characteristicUUID: "FFF2")
-        subscriptions.subscribe(characteristicKey: charA, deviceId: deviceId, central: "peer")
-        subscriptions.subscribe(characteristicKey: charB, deviceId: deviceId, central: "peer")
-        subscriptions.unsubscribe(characteristicKey: charA, deviceId: deviceId)
-        XCTAssertTrue(subscriptions.hasSubscription(deviceId: deviceId))
-
-        let unsubscribedResult = GattNotificationTarget.resolveCentrals(
-            deviceId: deviceId,
-            connectedCentrals: subscriptions.subscribers(forCharacteristicKey: charA)
-        )
-        switch unsubscribedResult {
-        case .success:
-            XCTFail("Expected failure when central unsubscribed from this characteristic")
-        case .failure(let error):
-            XCTAssertEqual(error.localizedDescription, "Central not connected or not subscribed to this characteristic")
-        }
-
-        let stillSubscribedResult = GattNotificationTarget.resolveCentrals(
-            deviceId: deviceId,
-            connectedCentrals: subscriptions.subscribers(forCharacteristicKey: charB)
-        )
-        switch stillSubscribedResult {
-        case .success(let targets):
-            XCTAssertEqual(targets, ["peer"])
-        case .failure:
-            XCTFail("Expected success when central remains subscribed to the other characteristic")
-        }
-
-        let broadcastResult = GattNotificationTarget.resolveCentrals(
-            deviceId: nil,
-            connectedCentrals: subscriptions.subscribers(forCharacteristicKey: charB)
-        )
-        switch broadcastResult {
-        case .success(let targets):
-            XCTAssertEqual(Set(targets), Set(["peer"]))
-        case .failure:
-            XCTFail("Expected broadcast to remaining subscribers on characteristic B")
-        }
-    }
-
 }

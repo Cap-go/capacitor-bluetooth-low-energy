@@ -37,17 +37,13 @@ struct GattCharacteristicSubscriptions<T> {
         subscribersByCharacteristicKey.removeAll()
     }
 
-    mutating func removeSubscriptions(forServiceUUID serviceUUID: String) {
-        removeSubscriptions(matchingServiceId: CBUUID(string: serviceUUID))
-    }
-
     @discardableResult
     mutating func removeSubscriptions(matchingServiceId serviceId: CBUUID) -> Set<String> {
         var removedDeviceIds = Set<String>()
         var kept: [String: [String: T]] = [:]
+        let servicePrefix = GattUuidCanonicalization.canonicalKeyString(for: serviceId) + "/"
         for (key, map) in subscribersByCharacteristicKey {
-            let servicePart = key.split(separator: "/", maxSplits: 1).first.map(String.init) ?? key
-            if CBUUID(string: servicePart) == serviceId {
+            if key.hasPrefix(servicePrefix) {
                 removedDeviceIds.formUnion(map.keys)
             } else {
                 kept[key] = map

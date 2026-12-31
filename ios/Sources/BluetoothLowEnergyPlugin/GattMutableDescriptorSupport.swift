@@ -11,6 +11,8 @@ enum GattMutableDescriptorSupport {
             || uuid == CBUUID(string: CBUUIDCharacteristicFormatString)
     }
 
+    /// Returns `nil` only for the client characteristic configuration descriptor (2902), which Core Bluetooth manages itself.
+    /// Core Bluetooth can only publish 2901 and 2904 descriptors, so any other UUID throws.
     static func makeDescriptor(uuidString: String, value: Data) throws -> CBMutableDescriptor? {
         let canonicalUuidString = try GattUuidCanonicalization.canonicalUuidString(uuidString)
         let uuid = CBUUID(string: canonicalUuidString)
@@ -18,7 +20,11 @@ enum GattMutableDescriptorSupport {
             return nil
         }
         guard canCreateMutableDescriptor(uuid) else {
-            return nil
+            throw NSError(
+                domain: "BluetoothLowEnergy",
+                code: 9,
+                userInfo: [NSLocalizedDescriptionKey: "Unsupported descriptor UUID on iOS: \(uuidString). Only 2901 and 2904 can be added"]
+            )
         }
         if uuid == CBUUID(string: CBUUIDCharacteristicUserDescriptionString) {
             guard let text = String(data: value, encoding: .utf8) else {
@@ -36,7 +42,13 @@ enum GattMutableDescriptorSupport {
     static func descriptors(from definitions: [[String: Any]]) throws -> [CBMutableDescriptor] {
         var mutableDescriptors: [CBMutableDescriptor] = []
         for descriptorDef in definitions {
-            guard let descriptorUUID = descriptorDef["uuid"] as? String else { continue }
+            guard let descriptorUUID = descriptorDef["uuid"] as? String else {
+                throw NSError(
+                    domain: "BluetoothLowEnergy",
+                    code: 10,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid descriptor definition"]
+                )
+            }
             let descriptorValue: Data
             if let value = descriptorDef["value"] as? [Int] {
                 descriptorValue = Data(value.map { UInt8(truncatingIfNeeded: $0) })
