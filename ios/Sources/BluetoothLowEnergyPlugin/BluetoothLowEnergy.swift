@@ -67,6 +67,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func isAvailable() -> Bool {
+        readOnPeripheralQueue { self.isAvailableOnMain() }
+    }
+
+    private func isAvailableOnMain() -> Bool {
         if mode == "peripheral" {
             return peripheralManager?.state != .unsupported
         }
@@ -74,6 +78,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func isEnabled() -> Bool {
+        readOnPeripheralQueue { self.isEnabledOnMain() }
+    }
+
+    private func isEnabledOnMain() -> Bool {
         if mode == "peripheral" {
             return peripheralManager?.state == .poweredOn
         }
@@ -96,6 +104,12 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func requestPermissions(completion: @escaping (String) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            self?.requestPermissionsOnMain(completion: completion)
+        }
+    }
+
+    private func requestPermissionsOnMain(completion: @escaping (String) -> Void) {
         // Initializing the central manager triggers the permission prompt
         if centralManager == nil {
             centralManager = CBCentralManager(delegate: self, queue: nil)
@@ -107,6 +121,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func startScan(services: [CBUUID]?, timeout: Double, allowDuplicates: Bool, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.startScanOnMain(services: services, timeout: timeout, allowDuplicates: allowDuplicates, completion: completion)
+        }
+    }
+
+    private func startScanOnMain(services: [CBUUID]?, timeout: Double, allowDuplicates: Bool, completion: @escaping (Error?) -> Void) {
         guard let centralManager = centralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Central manager not initialized"]))
             return
@@ -137,6 +158,12 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func stopScan() {
+        runOnPeripheralQueue { [weak self] in
+            self?.stopScanOnMain()
+        }
+    }
+
+    private func stopScanOnMain() {
         scanTimer?.invalidate()
         scanTimer = nil
         centralManager?.stopScan()
@@ -387,6 +414,13 @@ public class BluetoothLowEnergy: NSObject {
 
     // GATT server state is also mutated by CBPeripheralManagerDelegate callbacks on the main queue
     // (peripheral manager queue is nil), so serialize plugin calls onto the main queue too.
+    private func readOnPeripheralQueue<T>(_ block: () -> T) -> T {
+        if Thread.isMainThread {
+            return block()
+        }
+        return DispatchQueue.main.sync(execute: block)
+    }
+
     private func runOnPeripheralQueue(_ block: @escaping () -> Void) {
         if Thread.isMainThread {
             block()
