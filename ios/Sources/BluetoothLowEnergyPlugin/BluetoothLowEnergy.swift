@@ -38,6 +38,14 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func initialize(mode: String, showPowerAlert: Bool, completion: @escaping (Error?) -> Void) {
+        // Same serial (main) queue as the GATT server entry points, so calls keep JS order.
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.initializeOnMain(mode: mode, showPowerAlert: showPowerAlert, completion: completion)
+        }
+    }
+
+    private func initializeOnMain(mode: String, showPowerAlert: Bool, completion: @escaping (Error?) -> Void) {
         self.mode = mode
 
         if mode == "peripheral" {
@@ -348,6 +356,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func startAdvertising(name: String?, services: [CBUUID]?, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.startAdvertisingOnMain(name: name, services: services, completion: completion)
+        }
+    }
+
+    private func startAdvertisingOnMain(name: String?, services: [CBUUID]?, completion: @escaping (Error?) -> Void) {
         guard let peripheralManager = peripheralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
@@ -409,7 +424,9 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func stopAdvertising() {
-        peripheralManager?.stopAdvertising()
+        runOnPeripheralQueue { [weak self] in
+            self?.peripheralManager?.stopAdvertising()
+        }
     }
 
     private func addGattServiceOnMain(serviceUUID: String, characteristics: [[String: Any]], completion: @escaping (Error?) -> Void) {
@@ -534,7 +551,6 @@ public class BluetoothLowEnergy: NSObject {
         }
         let indicate = characteristic.properties.contains(.indicate)
         let notifySucceeded = peripheralManager.updateValue(data, for: characteristic, onSubscribedCentrals: centrals.isEmpty ? nil : centrals)
-            || centrals.isEmpty
         if !notifySucceeded {
             completion(NSError(domain: "BluetoothLowEnergy", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to notify characteristic change"]))
             return
