@@ -223,18 +223,18 @@ class BluetoothLowEnergyTests: XCTestCase {
 
     func testServiceRemovalClearsSubscriptionsWithoutCentralDisconnect() throws {
         var subscriptions = GattCharacteristicSubscriptions<String>()
-        var connectedCentrals = ["central-1": "peer"]
-        var disconnectEvents: [String] = []
         let deviceId = "central-1"
-        let key = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1810", characteristicUUID: "FFF1")
-        subscriptions.subscribe(characteristicKey: key, deviceId: deviceId, central: "peer")
-        GattServiceRemovalCleanup.clearSubscriptionsForRemovedService(
-            serviceId: try GattUuidCanonicalization.serviceCbUuid("1810"),
-            subscriptions: &subscriptions
+        let removedKey = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1810", characteristicUUID: "FFF1")
+        let keptKey = try GattUuidCanonicalization.characteristicStorageKey(serviceUUID: "1820", characteristicUUID: "FFF2")
+        subscriptions.subscribe(characteristicKey: removedKey, deviceId: deviceId, central: "peer")
+        subscriptions.subscribe(characteristicKey: keptKey, deviceId: "central-2", central: "other")
+        let removed = subscriptions.removeSubscriptions(
+            matchingServiceId: try GattUuidCanonicalization.serviceCbUuid("0000181000001000800000805f9b34fb")
         )
+        XCTAssertEqual(removed, [deviceId])
         XCTAssertFalse(subscriptions.hasSubscription(deviceId: deviceId))
-        XCTAssertNotNil(connectedCentrals[deviceId])
-        XCTAssertTrue(disconnectEvents.isEmpty)
+        XCTAssertTrue(subscriptions.subscribers(forCharacteristicKey: removedKey).isEmpty)
+        XCTAssertEqual(subscriptions.subscribers(forCharacteristicKey: keptKey), ["central-2": "other"])
     }
 
     func testNotifyValueCommitPreservesPreviousWhenDeliveryFails() throws {
@@ -250,24 +250,15 @@ class BluetoothLowEnergyTests: XCTestCase {
         )
     }
 
-    func testUnresolvedNotifyTargetDoesNotChangeCommittedValue() throws {
-        var stored = Data([0xAA])
-        let previous = stored
-        let payload = Data([0xBB])
+    func testUnresolvedNotifyTargetFailsWithoutFallingBackToOtherSubscribers() throws {
         let resolve = GattNotificationTarget.resolveCentrals(deviceId: "missing", connectedCentrals: ["other": "central"])
         switch resolve {
-        case .success:
-            XCTFail("Expected unresolved target")
-        case .failure:
-            break
+        case .success(let targets):
+            XCTFail("Expected unresolved target, got \(targets)")
+        case .failure(let error):
+            XCTAssertEqual(error.domain, "BluetoothLowEnergy")
+            XCTAssertEqual(error.code, 4)
         }
-        let committed = GattNotifyValueCommit.valueToStore(
-            afterNotifySucceeded: previous,
-            newValue: payload,
-            notifySucceeded: false
-        )
-        stored = committed ?? stored
-        XCTAssertEqual(stored, Data([0xAA]))
     }
 
     func testRemoveServiceClearsStaleSubscriptionsForFinalDisconnect() throws {

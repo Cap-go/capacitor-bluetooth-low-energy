@@ -370,11 +370,49 @@ public class BluetoothLowEnergy: NSObject {
         completion(nil)
     }
 
+    // GATT server state is also mutated by CBPeripheralManagerDelegate callbacks on the main queue
+    // (peripheral manager queue is nil), so serialize plugin calls onto the main queue too.
+    private func runOnPeripheralQueue(_ block: @escaping () -> Void) {
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.async(execute: block)
+        }
+    }
+
+    func addGattService(serviceUUID: String, characteristics: [[String: Any]], completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.addGattServiceOnMain(serviceUUID: serviceUUID, characteristics: characteristics, completion: completion)
+        }
+    }
+
+    func removeGattService(serviceUUID: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.removeGattServiceOnMain(serviceUUID: serviceUUID, completion: completion)
+        }
+    }
+
+    func setGattCharacteristicValue(serviceUUID: String, characteristicUUID: String, value: [Int], completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.setGattCharacteristicValueOnMain(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, value: value, completion: completion)
+        }
+    }
+
+    func notifyGattCharacteristicChanged(serviceUUID: String, characteristicUUID: String, value: [Int], deviceId: String?, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.notifyGattCharacteristicChangedOnMain(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, value: value, deviceId: deviceId, completion: completion)
+        }
+    }
+
     func stopAdvertising() {
         peripheralManager?.stopAdvertising()
     }
 
-    func addGattService(serviceUUID: String, characteristics: [[String: Any]], completion: @escaping (Error?) -> Void) {
+    private func addGattServiceOnMain(serviceUUID: String, characteristics: [[String: Any]], completion: @escaping (Error?) -> Void) {
         guard mode == "peripheral" else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "GATT server is only available in peripheral mode"]))
             return
@@ -424,7 +462,7 @@ public class BluetoothLowEnergy: NSObject {
         completion(nil)
     }
 
-    func removeGattService(serviceUUID: String, completion: @escaping (Error?) -> Void) {
+    private func removeGattServiceOnMain(serviceUUID: String, completion: @escaping (Error?) -> Void) {
         guard let peripheralManager = peripheralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
@@ -456,7 +494,7 @@ public class BluetoothLowEnergy: NSObject {
         completion(nil)
     }
 
-    func setGattCharacteristicValue(serviceUUID: String, characteristicUUID: String, value: [Int], completion: @escaping (Error?) -> Void) {
+    private func setGattCharacteristicValueOnMain(serviceUUID: String, characteristicUUID: String, value: [Int], completion: @escaping (Error?) -> Void) {
         guard let characteristic = lookupLocalCharacteristic(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion) else {
             return
         }
@@ -464,7 +502,7 @@ public class BluetoothLowEnergy: NSObject {
         completion(nil)
     }
 
-    func notifyGattCharacteristicChanged(serviceUUID: String, characteristicUUID: String, value: [Int], deviceId: String?, completion: @escaping (Error?) -> Void) {
+    private func notifyGattCharacteristicChangedOnMain(serviceUUID: String, characteristicUUID: String, value: [Int], deviceId: String?, completion: @escaping (Error?) -> Void) {
         guard let peripheralManager = peripheralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
