@@ -8,7 +8,9 @@ public class BluetoothLowEnergy: NSObject {
     private var peripheralManager: CBPeripheralManager?
     private var localGattServices: [CBUUID: CBMutableService] = [:]
     private var localGattCharacteristics: [String: CBMutableCharacteristic] = [:]
+    private var characteristicJsLabels: [String: (service: String, characteristic: String)] = [:]
     private var connectedCentrals: [String: CBCentral] = [:]
+    private var characteristicSubscriptions = GattCharacteristicSubscriptions<CBCentral>()
 
     private var discoveredPeripherals: [String: CBPeripheral] = [:]
     private var connectedPeripherals: [String: CBPeripheral] = [:]
@@ -36,6 +38,14 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func initialize(mode: String, showPowerAlert: Bool, completion: @escaping (Error?) -> Void) {
+        // Same serial (main) queue as the GATT server entry points, so calls keep JS order.
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.initializeOnMain(mode: mode, showPowerAlert: showPowerAlert, completion: completion)
+        }
+    }
+
+    private func initializeOnMain(mode: String, showPowerAlert: Bool, completion: @escaping (Error?) -> Void) {
         self.mode = mode
 
         if mode == "peripheral" {
@@ -57,6 +67,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func isAvailable() -> Bool {
+        readOnPeripheralQueue { self.isAvailableOnMain() }
+    }
+
+    private func isAvailableOnMain() -> Bool {
         if mode == "peripheral" {
             return peripheralManager?.state != .unsupported
         }
@@ -64,6 +78,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func isEnabled() -> Bool {
+        readOnPeripheralQueue { self.isEnabledOnMain() }
+    }
+
+    private func isEnabledOnMain() -> Bool {
         if mode == "peripheral" {
             return peripheralManager?.state == .poweredOn
         }
@@ -86,6 +104,12 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func requestPermissions(completion: @escaping (String) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            self?.requestPermissionsOnMain(completion: completion)
+        }
+    }
+
+    private func requestPermissionsOnMain(completion: @escaping (String) -> Void) {
         // Initializing the central manager triggers the permission prompt
         if centralManager == nil {
             centralManager = CBCentralManager(delegate: self, queue: nil)
@@ -97,6 +121,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func startScan(services: [CBUUID]?, timeout: Double, allowDuplicates: Bool, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.startScanOnMain(services: services, timeout: timeout, allowDuplicates: allowDuplicates, completion: completion)
+        }
+    }
+
+    private func startScanOnMain(services: [CBUUID]?, timeout: Double, allowDuplicates: Bool, completion: @escaping (Error?) -> Void) {
         guard let centralManager = centralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Central manager not initialized"]))
             return
@@ -117,6 +148,8 @@ public class BluetoothLowEnergy: NSObject {
 
         centralManager.scanForPeripherals(withServices: services, options: options)
 
+        scanTimer?.invalidate()
+        scanTimer = nil
         if timeout > 0 {
             scanTimer = Timer.scheduledTimer(withTimeInterval: timeout / 1000.0, repeats: false) { [weak self] _ in
                 self?.stopScan()
@@ -127,12 +160,25 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func stopScan() {
+        runOnPeripheralQueue { [weak self] in
+            self?.stopScanOnMain()
+        }
+    }
+
+    private func stopScanOnMain() {
         scanTimer?.invalidate()
         scanTimer = nil
         centralManager?.stopScan()
     }
 
     func connect(deviceId: String, autoConnect: Bool, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.connectOnMain(deviceId: deviceId, autoConnect: autoConnect, completion: completion)
+        }
+    }
+
+    private func connectOnMain(deviceId: String, autoConnect: Bool, completion: @escaping (Error?) -> Void) {
         guard let peripheral = discoveredPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 3, userInfo: [NSLocalizedDescriptionKey: "Device not found"]))
             return
@@ -149,6 +195,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func disconnect(deviceId: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.disconnectOnMain(deviceId: deviceId, completion: completion)
+        }
+    }
+
+    private func disconnectOnMain(deviceId: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(nil)
             return
@@ -159,6 +212,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func discoverServices(deviceId: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.discoverServicesOnMain(deviceId: deviceId, completion: completion)
+        }
+    }
+
+    private func discoverServicesOnMain(deviceId: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -169,6 +229,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func getServices(deviceId: String) -> [[String: Any]] {
+        readOnPeripheralQueue { self.getServicesOnMain(deviceId: deviceId) }
+    }
+
+    private func getServicesOnMain(deviceId: String) -> [[String: Any]] {
         guard let peripheral = connectedPeripherals[deviceId],
               let services = peripheral.services else {
             return []
@@ -214,6 +278,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func getConnectedDevices() -> [[String: Any]] {
+        readOnPeripheralQueue { self.getConnectedDevicesOnMain() }
+    }
+
+    private func getConnectedDevicesOnMain() -> [[String: Any]] {
         return connectedPeripherals.map { (deviceId, peripheral) in
             [
                 "deviceId": deviceId,
@@ -223,6 +291,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func readCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.readCharacteristicOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion)
+        }
+    }
+
+    private func readCharacteristicOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(.failure(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])))
             return
@@ -239,6 +314,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func writeCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, value: [UInt8], writeType: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.writeCharacteristicOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, value: value, writeType: writeType, completion: completion)
+        }
+    }
+
+    private func writeCharacteristicOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, value: [UInt8], writeType: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -265,6 +347,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func startCharacteristicNotifications(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.startCharacteristicNotificationsOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion)
+        }
+    }
+
+    private func startCharacteristicNotificationsOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -281,6 +370,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func stopCharacteristicNotifications(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.stopCharacteristicNotificationsOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion)
+        }
+    }
+
+    private func stopCharacteristicNotificationsOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -297,6 +393,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func readDescriptor(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.readDescriptorOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, descriptorUUID: descriptorUUID, completion: completion)
+        }
+    }
+
+    private func readDescriptorOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(.failure(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])))
             return
@@ -313,6 +416,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func writeDescriptor(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, value: [UInt8], completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.writeDescriptorOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, descriptorUUID: descriptorUUID, value: value, completion: completion)
+        }
+    }
+
+    private func writeDescriptorOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, value: [UInt8], completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -329,6 +439,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func readRssi(deviceId: String, completion: @escaping (Result<Int, Error>) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.readRssiOnMain(deviceId: deviceId, completion: completion)
+        }
+    }
+
+    private func readRssiOnMain(deviceId: String, completion: @escaping (Result<Int, Error>) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(.failure(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])))
             return
@@ -339,6 +456,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func getMtu(deviceId: String) -> Int {
+        readOnPeripheralQueue { self.getMtuOnMain(deviceId: deviceId) }
+    }
+
+    private func getMtuOnMain(deviceId: String) -> Int {
         guard let peripheral = connectedPeripherals[deviceId] else {
             return 20
         }
@@ -346,6 +467,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func startAdvertising(name: String?, services: [CBUUID]?, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.startAdvertisingOnMain(name: name, services: services, completion: completion)
+        }
+    }
+
+    private func startAdvertisingOnMain(name: String?, services: [CBUUID]?, completion: @escaping (Error?) -> Void) {
         guard let peripheralManager = peripheralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
@@ -368,11 +496,58 @@ public class BluetoothLowEnergy: NSObject {
         completion(nil)
     }
 
-    func stopAdvertising() {
-        peripheralManager?.stopAdvertising()
+    // GATT server state is also mutated by CBPeripheralManagerDelegate callbacks on the main queue
+    // (peripheral manager queue is nil), so serialize plugin calls onto the main queue too.
+    private func readOnPeripheralQueue<T>(_ block: () -> T) -> T {
+        if Thread.isMainThread {
+            return block()
+        }
+        return DispatchQueue.main.sync(execute: block)
+    }
+
+    private func runOnPeripheralQueue(_ block: @escaping () -> Void) {
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.async(execute: block)
+        }
     }
 
     func addGattService(serviceUUID: String, characteristics: [[String: Any]], completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.addGattServiceOnMain(serviceUUID: serviceUUID, characteristics: characteristics, completion: completion)
+        }
+    }
+
+    func removeGattService(serviceUUID: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.removeGattServiceOnMain(serviceUUID: serviceUUID, completion: completion)
+        }
+    }
+
+    func setGattCharacteristicValue(serviceUUID: String, characteristicUUID: String, value: [Int], completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.setGattCharacteristicValueOnMain(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, value: value, completion: completion)
+        }
+    }
+
+    func notifyGattCharacteristicChanged(serviceUUID: String, characteristicUUID: String, value: [Int], deviceId: String?, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.notifyGattCharacteristicChangedOnMain(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, value: value, deviceId: deviceId, completion: completion)
+        }
+    }
+
+    func stopAdvertising() {
+        runOnPeripheralQueue { [weak self] in
+            self?.peripheralManager?.stopAdvertising()
+        }
+    }
+
+    private func addGattServiceOnMain(serviceUUID: String, characteristics: [[String: Any]], completion: @escaping (Error?) -> Void) {
         guard mode == "peripheral" else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "GATT server is only available in peripheral mode"]))
             return
@@ -386,119 +561,147 @@ public class BluetoothLowEnergy: NSObject {
             return
         }
 
-        let serviceId = CBUUID(string: serviceUUID)
+        let serviceId: CBUUID
+        do {
+            serviceId = try GattUuidCanonicalization.serviceCbUuid(serviceUUID)
+        } catch {
+            completion(error)
+            return
+        }
         if localGattServices[serviceId] != nil {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Service already exists"]))
             return
         }
 
-        var mutableCharacteristics: [CBMutableCharacteristic] = []
-        for characteristicDef in characteristics {
-            guard let characteristicUUID = characteristicDef["uuid"] as? String,
-                  let propertiesDict = characteristicDef["properties"] as? [String: Bool] else {
-                completion(NSError(domain: "BluetoothLowEnergy", code: 5, userInfo: [NSLocalizedDescriptionKey: "Invalid characteristic definition"]))
-                return
-            }
-
-            var properties: CBCharacteristicProperties = []
-            if propertiesDict["broadcast"] == true { properties.insert(.broadcast) }
-            if propertiesDict["read"] == true { properties.insert(.read) }
-            if propertiesDict["writeWithoutResponse"] == true { properties.insert(.writeWithoutResponse) }
-            if propertiesDict["write"] == true { properties.insert(.write) }
-            if propertiesDict["notify"] == true { properties.insert(.notify) }
-            if propertiesDict["indicate"] == true { properties.insert(.indicate) }
-            if propertiesDict["authenticatedSignedWrites"] == true { properties.insert(.authenticatedSignedWrites) }
-            if propertiesDict["extendedProperties"] == true { properties.insert(.extendedProperties) }
-
-            var permissions: CBAttributePermissions = []
-            if propertiesDict["read"] == true { permissions.insert(.readable) }
-            if propertiesDict["write"] == true || propertiesDict["writeWithoutResponse"] == true { permissions.insert(.writeable) }
-
-            let characteristic = CBMutableCharacteristic(type: CBUUID(string: characteristicUUID), properties: properties, value: nil, permissions: permissions)
-            if let value = characteristicDef["value"] as? [Int] {
-                characteristic.value = Data(value.map { UInt8(truncatingIfNeeded: $0) })
-            }
-
-            if properties.contains(.notify) || properties.contains(.indicate) {
-                let ccc = CBMutableDescriptor(type: CBUUID(string: "2902"), value: Data())
-                characteristic.descriptors = [ccc]
-            }
-
-            if let descriptors = characteristicDef["descriptors"] as? [[String: Any]] {
-                var mutableDescriptors = characteristic.descriptors ?? []
-                for descriptorDef in descriptors {
-                    guard let descriptorUUID = descriptorDef["uuid"] as? String else { continue }
-                    let descriptorValue: Data
-                    if let value = descriptorDef["value"] as? [Int] {
-                        descriptorValue = Data(value.map { UInt8(truncatingIfNeeded: $0) })
-                    } else {
-                        descriptorValue = Data()
-                    }
-                    mutableDescriptors.append(CBMutableDescriptor(type: CBUUID(string: descriptorUUID), value: descriptorValue))
-                }
-                characteristic.descriptors = mutableDescriptors
-            }
-
-            localGattCharacteristics[characteristicKey(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID)] = characteristic
-            mutableCharacteristics.append(characteristic)
+        let staged: [String: CBMutableCharacteristic]
+        let mutableCharacteristics: [CBMutableCharacteristic]
+        let jsLabels: [String: (service: String, characteristic: String)]
+        do {
+            (staged, mutableCharacteristics, jsLabels) = try GattServiceStaging.buildCharacteristics(
+                serviceUUID: serviceUUID,
+                characteristics: characteristics
+            )
+        } catch {
+            completion(error)
+            return
         }
 
         let service = CBMutableService(type: serviceId, primary: true)
         service.characteristics = mutableCharacteristics
+        for (key, characteristic) in staged {
+            localGattCharacteristics[key] = characteristic
+            characteristicJsLabels[key] = jsLabels[key]
+        }
         localGattServices[serviceId] = service
         peripheralManager.add(service)
         completion(nil)
     }
 
-    func removeGattService(serviceUUID: String, completion: @escaping (Error?) -> Void) {
+    private func removeGattServiceOnMain(serviceUUID: String, completion: @escaping (Error?) -> Void) {
         guard let peripheralManager = peripheralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
         }
-        let serviceId = CBUUID(string: serviceUUID)
+        let serviceId: CBUUID
+        do {
+            serviceId = try GattUuidCanonicalization.serviceCbUuid(serviceUUID)
+        } catch {
+            completion(error)
+            return
+        }
         guard let service = localGattServices.removeValue(forKey: serviceId) else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 2, userInfo: [NSLocalizedDescriptionKey: "Service not found"]))
             return
         }
-        localGattCharacteristics = localGattCharacteristics.filter { !$0.key.hasPrefix(serviceUUID + "/") }
+        localGattCharacteristics = localGattCharacteristics.filter { key, _ in
+            let servicePart = key.split(separator: "/", maxSplits: 1).first.map(String.init) ?? key
+            return CBUUID(string: servicePart) != serviceId
+        }
+        characteristicJsLabels = characteristicJsLabels.filter { key, _ in
+            let servicePart = key.split(separator: "/", maxSplits: 1).first.map(String.init) ?? key
+            return CBUUID(string: servicePart) != serviceId
+        }
+        GattServiceRemovalCleanup.clearSubscriptionsForRemovedService(
+            serviceId: serviceId,
+            subscriptions: &characteristicSubscriptions
+        )
         peripheralManager.remove(service)
         completion(nil)
     }
 
-    func setGattCharacteristicValue(serviceUUID: String, characteristicUUID: String, value: [Int], completion: @escaping (Error?) -> Void) {
-        guard let characteristic = localGattCharacteristics[characteristicKey(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID)] else {
-            completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic not found"]))
+    private func setGattCharacteristicValueOnMain(serviceUUID: String, characteristicUUID: String, value: [Int], completion: @escaping (Error?) -> Void) {
+        guard let characteristic = lookupLocalCharacteristic(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion) else {
             return
         }
         characteristic.value = Data(value.map { UInt8(truncatingIfNeeded: $0) })
         completion(nil)
     }
 
-    func notifyGattCharacteristicChanged(serviceUUID: String, characteristicUUID: String, value: [Int], deviceId: String?, completion: @escaping (Error?) -> Void) {
+    private func notifyGattCharacteristicChangedOnMain(serviceUUID: String, characteristicUUID: String, value: [Int], deviceId: String?, completion: @escaping (Error?) -> Void) {
         guard let peripheralManager = peripheralManager else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Peripheral manager not initialized"]))
             return
         }
-        guard let characteristic = localGattCharacteristics[characteristicKey(serviceUUID: serviceUUID, characteristicUUID: characteristicUUID)] else {
+        let storageKey: String
+        do {
+            storageKey = try GattUuidCanonicalization.characteristicStorageKey(
+                serviceUUID: serviceUUID,
+                characteristicUUID: characteristicUUID
+            )
+        } catch {
+            completion(error)
+            return
+        }
+        guard let characteristic = localGattCharacteristics[storageKey] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 2, userInfo: [NSLocalizedDescriptionKey: "Characteristic not found"]))
             return
         }
         let data = Data(value.map { UInt8(truncatingIfNeeded: $0) })
-        characteristic.value = data
+        let previousValue = characteristic.value
         let centrals: [CBCentral]
-        if let deviceId = deviceId, let central = connectedCentrals[deviceId] {
-            centrals = [central]
-        } else {
-            centrals = Array(connectedCentrals.values)
+        let subscribed = characteristicSubscriptions.subscribers(forCharacteristicKey: storageKey)
+        switch GattNotificationTarget.resolveCentrals(deviceId: deviceId, connectedCentrals: subscribed) {
+        case .success(let resolved):
+            centrals = resolved
+        case .failure(let error):
+            completion(error)
+            return
         }
         let indicate = characteristic.properties.contains(.indicate)
-        let success = peripheralManager.updateValue(data, for: characteristic, onSubscribedCentrals: centrals.isEmpty ? nil : centrals)
-        if !success && !centrals.isEmpty {
+        let notifySucceeded = peripheralManager.updateValue(data, for: characteristic, onSubscribedCentrals: centrals.isEmpty ? nil : centrals)
+        if !notifySucceeded {
             completion(NSError(domain: "BluetoothLowEnergy", code: 3, userInfo: [NSLocalizedDescriptionKey: "Failed to notify characteristic change"]))
             return
         }
+        characteristic.value = GattNotifyValueCommit.valueToStore(
+            afterNotifySucceeded: previousValue,
+            newValue: data,
+            notifySucceeded: true
+        )
         _ = indicate
         completion(nil)
+    }
+
+    private func lookupLocalCharacteristic(
+        serviceUUID: String,
+        characteristicUUID: String,
+        completion: @escaping (Error?) -> Void
+    ) -> CBMutableCharacteristic? {
+        let storageKey: String
+        do {
+            storageKey = try GattUuidCanonicalization.characteristicStorageKey(
+                serviceUUID: serviceUUID,
+                characteristicUUID: characteristicUUID
+            )
+        } catch {
+            completion(error)
+            return nil
+        }
+        guard let characteristic = localGattCharacteristics[storageKey] else {
+            completion(NSError(domain: "BluetoothLowEnergy", code: 1, userInfo: [NSLocalizedDescriptionKey: "Characteristic not found"]))
+            return nil
+        }
+        return characteristic
     }
 
     private func trackCentralConnection(_ central: CBCentral) {
@@ -509,18 +712,18 @@ public class BluetoothLowEnergy: NSObject {
         }
     }
 
-    private func characteristicKey(serviceUUID: String, characteristicUUID: String) -> String {
-        return "\(serviceUUID)/\(characteristicUUID)"
+    private func storageKey(for characteristic: CBMutableCharacteristic) -> String? {
+        for (key, value) in localGattCharacteristics where value === characteristic {
+            return key
+        }
+        return nil
     }
 
     private func characteristicInfo(for characteristic: CBMutableCharacteristic) -> (service: String, characteristic: String)? {
-        for (key, value) in localGattCharacteristics where value === characteristic {
-            let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
-            if parts.count == 2 {
-                return (parts[0], parts[1])
-            }
+        guard let key = storageKey(for: characteristic) else {
+            return nil
         }
-        return nil
+        return characteristicJsLabels[key]
     }
 
     // MARK: - Private Helpers
@@ -649,10 +852,12 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
         if peripheral.state != .poweredOn {
             localGattServices.removeAll()
             localGattCharacteristics.removeAll()
+            characteristicJsLabels.removeAll()
             for deviceId in Array(connectedCentrals.keys) {
                 plugin?.emitCentralDisconnected(deviceId: deviceId)
             }
             connectedCentrals.removeAll()
+            characteristicSubscriptions.removeAll()
         }
         emitAdapterStateIfNeeded(enabled: peripheral.state == .poweredOn)
     }
@@ -661,6 +866,13 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
         let deviceId = central.identifier.uuidString
         let wasConnected = connectedCentrals[deviceId] != nil
         connectedCentrals[deviceId] = central
+        if let mutable = characteristic as? CBMutableCharacteristic, let key = storageKey(for: mutable) {
+            characteristicSubscriptions.subscribe(
+                characteristicKey: key,
+                deviceId: deviceId,
+                central: central
+            )
+        }
         if !wasConnected {
             plugin?.emitCentralConnected(deviceId: deviceId)
         }
@@ -668,8 +880,13 @@ extension BluetoothLowEnergy: CBPeripheralManagerDelegate {
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, central: CBCentral, didUnsubscribeFrom characteristic: CBCharacteristic) {
         let deviceId = central.identifier.uuidString
-        connectedCentrals.removeValue(forKey: deviceId)
-        plugin?.emitCentralDisconnected(deviceId: deviceId)
+        if let mutable = characteristic as? CBMutableCharacteristic, let key = storageKey(for: mutable) {
+            characteristicSubscriptions.unsubscribe(characteristicKey: key, deviceId: deviceId)
+        }
+        if !characteristicSubscriptions.hasSubscription(deviceId: deviceId) {
+            connectedCentrals.removeValue(forKey: deviceId)
+            plugin?.emitCentralDisconnected(deviceId: deviceId)
+        }
     }
 
     public func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
