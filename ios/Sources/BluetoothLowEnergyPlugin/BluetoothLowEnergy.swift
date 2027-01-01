@@ -148,6 +148,8 @@ public class BluetoothLowEnergy: NSObject {
 
         centralManager.scanForPeripherals(withServices: services, options: options)
 
+        scanTimer?.invalidate()
+        scanTimer = nil
         if timeout > 0 {
             scanTimer = Timer.scheduledTimer(withTimeInterval: timeout / 1000.0, repeats: false) { [weak self] _ in
                 self?.stopScan()
@@ -170,6 +172,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func connect(deviceId: String, autoConnect: Bool, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.connectOnMain(deviceId: deviceId, autoConnect: autoConnect, completion: completion)
+        }
+    }
+
+    private func connectOnMain(deviceId: String, autoConnect: Bool, completion: @escaping (Error?) -> Void) {
         guard let peripheral = discoveredPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 3, userInfo: [NSLocalizedDescriptionKey: "Device not found"]))
             return
@@ -186,6 +195,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func disconnect(deviceId: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.disconnectOnMain(deviceId: deviceId, completion: completion)
+        }
+    }
+
+    private func disconnectOnMain(deviceId: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(nil)
             return
@@ -196,6 +212,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func discoverServices(deviceId: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.discoverServicesOnMain(deviceId: deviceId, completion: completion)
+        }
+    }
+
+    private func discoverServicesOnMain(deviceId: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -206,6 +229,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func getServices(deviceId: String) -> [[String: Any]] {
+        readOnPeripheralQueue { self.getServicesOnMain(deviceId: deviceId) }
+    }
+
+    private func getServicesOnMain(deviceId: String) -> [[String: Any]] {
         guard let peripheral = connectedPeripherals[deviceId],
               let services = peripheral.services else {
             return []
@@ -251,6 +278,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func getConnectedDevices() -> [[String: Any]] {
+        readOnPeripheralQueue { self.getConnectedDevicesOnMain() }
+    }
+
+    private func getConnectedDevicesOnMain() -> [[String: Any]] {
         return connectedPeripherals.map { (deviceId, peripheral) in
             [
                 "deviceId": deviceId,
@@ -260,6 +291,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func readCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.readCharacteristicOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion)
+        }
+    }
+
+    private func readCharacteristicOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(.failure(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])))
             return
@@ -276,6 +314,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func writeCharacteristic(deviceId: String, serviceUUID: String, characteristicUUID: String, value: [UInt8], writeType: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.writeCharacteristicOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, value: value, writeType: writeType, completion: completion)
+        }
+    }
+
+    private func writeCharacteristicOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, value: [UInt8], writeType: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -302,6 +347,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func startCharacteristicNotifications(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.startCharacteristicNotificationsOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion)
+        }
+    }
+
+    private func startCharacteristicNotificationsOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -318,6 +370,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func stopCharacteristicNotifications(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.stopCharacteristicNotificationsOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, completion: completion)
+        }
+    }
+
+    private func stopCharacteristicNotificationsOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -334,6 +393,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func readDescriptor(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.readDescriptorOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, descriptorUUID: descriptorUUID, completion: completion)
+        }
+    }
+
+    private func readDescriptorOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, completion: @escaping (Result<[Int], Error>) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(.failure(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])))
             return
@@ -350,6 +416,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func writeDescriptor(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, value: [UInt8], completion: @escaping (Error?) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.writeDescriptorOnMain(deviceId: deviceId, serviceUUID: serviceUUID, characteristicUUID: characteristicUUID, descriptorUUID: descriptorUUID, value: value, completion: completion)
+        }
+    }
+
+    private func writeDescriptorOnMain(deviceId: String, serviceUUID: String, characteristicUUID: String, descriptorUUID: String, value: [UInt8], completion: @escaping (Error?) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"]))
             return
@@ -366,6 +439,13 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func readRssi(deviceId: String, completion: @escaping (Result<Int, Error>) -> Void) {
+        runOnPeripheralQueue { [weak self] in
+            guard let self = self else { return }
+            self.readRssiOnMain(deviceId: deviceId, completion: completion)
+        }
+    }
+
+    private func readRssiOnMain(deviceId: String, completion: @escaping (Result<Int, Error>) -> Void) {
         guard let peripheral = connectedPeripherals[deviceId] else {
             completion(.failure(NSError(domain: "BluetoothLowEnergy", code: 4, userInfo: [NSLocalizedDescriptionKey: "Device not connected"])))
             return
@@ -376,6 +456,10 @@ public class BluetoothLowEnergy: NSObject {
     }
 
     func getMtu(deviceId: String) -> Int {
+        readOnPeripheralQueue { self.getMtuOnMain(deviceId: deviceId) }
+    }
+
+    private func getMtuOnMain(deviceId: String) -> Int {
         guard let peripheral = connectedPeripherals[deviceId] else {
             return 20
         }
