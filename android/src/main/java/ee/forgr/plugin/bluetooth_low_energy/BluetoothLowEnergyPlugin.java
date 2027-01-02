@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothGattServerCallback;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
 import android.bluetooth.le.AdvertiseSettings;
@@ -467,7 +468,7 @@ public class BluetoothLowEnergyPlugin extends Plugin {
         pendingConnectCall = call;
 
         try {
-            BluetoothGatt gatt = device.connectGatt(getContext(), autoConnect, gattCallback);
+            BluetoothGatt gatt = connectGatt(device, autoConnect);
             connectedGatts.put(deviceId, gatt);
         } catch (SecurityException e) {
             call.reject("Permission denied: " + e.getMessage());
@@ -707,16 +708,12 @@ public class BluetoothLowEnergyPlugin extends Plugin {
 
         try {
             byte[] value = jsArrayToBytes(valueArray);
-            characteristic.setValue(value);
-
-            if (writeType.equals("withoutResponse")) {
-                characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
-            } else {
-                characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-            }
+            int gattWriteType = writeType.equals("withoutResponse")
+                ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
 
             pendingWriteCall = call;
-            gatt.writeCharacteristic(characteristic);
+            writeValue(gatt, characteristic, value, gattWriteType);
         } catch (Exception e) {
             call.reject("Failed to write: " + e.getMessage());
         }
@@ -751,13 +748,11 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG);
             if (descriptor != null) {
                 int properties = characteristic.getProperties();
-                if ((properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
-                    descriptor.setValue(BluetoothGattDescriptor.ENABLE_INDICATION_VALUE);
-                } else {
-                    descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                }
+                byte[] value = (properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                    ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                    : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE;
                 pendingNotifyCall = call;
-                gatt.writeDescriptor(descriptor);
+                writeValue(gatt, descriptor, value);
             } else {
                 call.resolve();
             }
@@ -794,9 +789,8 @@ public class BluetoothLowEnergyPlugin extends Plugin {
 
             BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG);
             if (descriptor != null) {
-                descriptor.setValue(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE);
                 pendingNotifyCall = call;
-                gatt.writeDescriptor(descriptor);
+                writeValue(gatt, descriptor, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE);
             } else {
                 call.resolve();
             }
@@ -864,9 +858,8 @@ public class BluetoothLowEnergyPlugin extends Plugin {
 
         try {
             byte[] value = jsArrayToBytes(valueArray);
-            descriptor.setValue(value);
             pendingWriteDescriptorCall = call;
-            gatt.writeDescriptor(descriptor);
+            writeValue(gatt, descriptor, value);
         } catch (Exception e) {
             call.reject("Failed to write: " + e.getMessage());
         }
@@ -1342,12 +1335,18 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             }
         }
 
+        // Android 12 and older: the value is in the object shared with outgoing writes, see connectGatt
         @Override
         public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+            onCharacteristicRead(gatt, characteristic, characteristic.getValue(), status);
+        }
+
+        @Override
+        public void onCharacteristicRead(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value, int status) {
             if (pendingReadCall != null) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     JSObject ret = new JSObject();
-                    ret.put("value", bytesToJsArray(characteristic.getValue()));
+                    ret.put("value", bytesToJsArray(value));
                     pendingReadCall.resolve(ret);
                 } else {
                     pendingReadCall.reject("Read failed");
@@ -1370,6 +1369,11 @@ public class BluetoothLowEnergyPlugin extends Plugin {
 
         @Override
         public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic) {
+            onCharacteristicChanged(gatt, characteristic, characteristic.getValue());
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value) {
             String deviceId = gatt.getDevice().getAddress();
             String serviceUuid = characteristic.getService().getUuid().toString();
             String characteristicUuid = characteristic.getUuid().toString();
@@ -1378,16 +1382,21 @@ public class BluetoothLowEnergyPlugin extends Plugin {
             event.put("deviceId", deviceId);
             event.put("service", serviceUuid);
             event.put("characteristic", characteristicUuid);
-            event.put("value", bytesToJsArray(characteristic.getValue()));
+            event.put("value", bytesToJsArray(value));
             notifyListeners("characteristicChanged", event);
         }
 
         @Override
         public void onDescriptorRead(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
+            onDescriptorRead(gatt, descriptor, status, descriptor.getValue());
+        }
+
+        @Override
+        public void onDescriptorRead(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status, byte[] value) {
             if (pendingReadDescriptorCall != null) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     JSObject ret = new JSObject();
-                    ret.put("value", bytesToJsArray(descriptor.getValue()));
+                    ret.put("value", bytesToJsArray(value));
                     pendingReadDescriptorCall.resolve(ret);
                 } else {
                     pendingReadDescriptorCall.reject("Read failed");
@@ -1445,6 +1454,44 @@ public class BluetoothLowEnergyPlugin extends Plugin {
     };
 
     // MARK: - Helper Methods
+
+    /**
+     * Before Android 13 a characteristic keeps one value for both directions, so a write and a
+     * notification must not meet. Plugin calls run on one thread: callbacks delivered on that thread
+     * cannot interrupt a write. Android 8.0 stores the incoming value before switching threads, so a
+     * handler does not help there.
+     */
+    private BluetoothGatt connectGatt(BluetoothDevice device, boolean autoConnect) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return device.connectGatt(
+                getContext(),
+                autoConnect,
+                gattCallback,
+                BluetoothDevice.TRANSPORT_AUTO,
+                BluetoothDevice.PHY_LE_1M_MASK,
+                new Handler(Looper.myLooper())
+            );
+        }
+        return device.connectGatt(getContext(), autoConnect, gattCallback);
+    }
+
+    /** Android 13 passes the value along. Before that it is stored in the characteristic. */
+    private static boolean writeValue(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value, int writeType) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return gatt.writeCharacteristic(characteristic, value, writeType) == BluetoothStatusCodes.SUCCESS;
+        }
+        characteristic.setWriteType(writeType);
+        characteristic.setValue(value);
+        return gatt.writeCharacteristic(characteristic);
+    }
+
+    private static boolean writeValue(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, byte[] value) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return gatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS;
+        }
+        descriptor.setValue(value);
+        return gatt.writeDescriptor(descriptor);
+    }
 
     private boolean hasBlePermissions() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
